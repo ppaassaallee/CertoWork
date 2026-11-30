@@ -40,7 +40,7 @@ export type DelivereeLens =
   | { kind: "dashboard" }
   | { kind: "workload" }
   | { kind: "relationships" }
-  | { kind: "timesheets" }
+  | { kind: "timesheets"; section?: "time" | "planning" }
   | { kind: "more"; section: MoreSection }
   | { kind: "inbox" }
   | { kind: "certo-run"; tab: RunTab };
@@ -57,7 +57,8 @@ const MORE_SECTIONS: MoreSection[] = [
 
 export function resolveDelivereeLens(pathname: string): DelivereeLens {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/timesheets") return { kind: "timesheets" };
+  if (path === "/team-work/planning") return { kind: "timesheets", section: "planning" };
+  if (["/timesheets", "/team-work"].includes(path)) return { kind: "timesheets" };
 
   const projectMatch = path.match(
     /^\/(?:work\/)?projects\/([^/]+)(?:\/(notes|tasks|strategy|overview))?$/,
@@ -343,6 +344,7 @@ export function lensToPath(lens: DelivereeLens) {
   if (lens.kind === "notes") return "/notes";
   if (lens.kind === "dashboard") return "/dashboard";
   if (lens.kind === "workload") return "/workload";
+  if (lens.kind === "timesheets") return lens.section === "planning" ? "/team-work/planning" : "/team-work";
   if (lens.kind === "relationships") return "/relationships";
   if (lens.kind === "tables-dashboard") {
     return `/dashboards/${encodeURIComponent(lens.dashboardId)}`;

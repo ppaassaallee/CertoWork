@@ -332,7 +332,8 @@ const MyWorkRouteLazy = lazy(() =>
 const ProjectRouteLazy = lazy(() =>
   import("../routes/ProjectRoute").then((m) => ({ default: m.ProjectRoute })),
 ) as LazyExoticComponent<ComponentType<any>>;
-const TimeWorkspaceLazy = lazy(() => import("../features/time/TimeWorkspace"));
+const TeamWorkLazy = lazy(() => import("../features/team/TeamWork"));
+import { teamPeople } from "../features/team/model";
 import { canUseCertoRun } from "../run/access";
 
 const CertoRunDeskLazy = lazy(() =>
@@ -353,7 +354,6 @@ import { SystemTemplateGallery } from "../features/tables/SystemTemplateGallery"
 import { DashboardPage } from "../features/tables/DashboardPage";
 import { DirectionPage } from "../features/direction/DirectionPage";
 import { TablesHub } from "../features/tables/TablesHub";
-import { WorkloadView } from "../features/workload/WorkloadView";
 import {
   postAssignmentNotify,
 } from "../lib/itemUpdateChannels";
@@ -7464,8 +7464,8 @@ export function DelivereeWorkspace() {
             <CheckCircle2 size="sm" />
             <span>{t("navMyWork")}</span>
           </button>
-          <button className={`do-nav-item ${lens.kind === "timesheets" ? "is-active" : ""}`} onClick={() => { navigate("/timesheets"); setSidebarOpen(false); }} type="button">
-            <CalendarDays size="sm" /><span>{tr("My time", "Mi tiempo")}</span>
+          <button className={`do-nav-item ${lens.kind === "timesheets" || lens.kind === "workload" ? "is-active" : ""}`} onClick={() => { navigate("/team-work"); setSidebarOpen(false); }} type="button">
+            <CalendarDays size="sm" /><span>{tr("Team Work", "Trabajo en equipo")}</span>
           </button>
           <button
             className={`do-nav-item is-projects ${lens.kind === "work" || lens.kind === "project" ? "is-active" : ""}`}
@@ -8184,7 +8184,7 @@ export function DelivereeWorkspace() {
                 ...(lens.kind === "relationships"
                   ? [{ label: tr("Relationships", "Relaciones") }]
                   : []),
-                ...(lens.kind === "timesheets" ? [{ label: tr("My time", "Mi tiempo") }] : []),
+                ...(lens.kind === "timesheets" || lens.kind === "workload" ? [{ label: tr("Team Work", "Trabajo en equipo") }] : []),
                 ...(lens.kind === "feedback"
                   ? [
                       {
@@ -9653,9 +9653,15 @@ export function DelivereeWorkspace() {
               <span>Choose a project from the portfolio.</span>
             </div>
           )
-        ) : centerView === "timesheets" && workspace && user ? (
+        ) : (centerView === "timesheets" || centerView === "workload") && workspace && user ? (
           <Suspense fallback={<div role="status">{tr("Loading time…", "Cargando horas…")}</div>}>
-            <TimeWorkspaceLazy key={workspace.id + user.uid} workspaceId={workspace.id} userId={user.uid} projects={projects} items={tasks} person={user.displayName || undefined} workspaceName={workspace.name} />
+            <TeamWorkLazy key={workspace.id + user.uid} workspaceId={workspace.id} userId={user.uid}
+              projects={projects} items={tasks}
+              people={teamPeople(workspaceMembers, workspace.id, { id: workspace.ownerId, name: workspace.ownerId === user.uid ? user.displayName || tr("You", "Tú") : tr("Workspace owner", "Propietario del espacio") })}
+              manage={workspace.ownerId === user.uid || ["owner", "admin"].includes(String(currentWorkspaceMember?.role || ""))}
+              person={user.displayName || undefined} workspaceName={workspace.name}
+              tab={location.pathname === "/team-work/planning" || centerView === "workload" ? "planning" : "time"}
+              onTab={tab => navigate(tab === "planning" ? "/team-work/planning" : "/team-work")} />
           </Suspense>
         ) : centerView === "notes" ? (
           <NotesWorkspace
@@ -9724,13 +9730,6 @@ export function DelivereeWorkspace() {
             tables={workspaceTables}
             tasks={tasks}
             userId={user?.uid || ""}
-          />
-        ) : centerView === "workload" ? (
-          <WorkloadView
-            members={workspaceMembers}
-            onOpenItem={(id) => setSelectedWorkItemId(id)}
-            projects={projects}
-            tasks={tasks}
           />
         ) : centerView === "tables-dashboard" && tablesEnabled && workspace ? (
           <DashboardPage
