@@ -1045,6 +1045,86 @@ service cloud.firestore {
         && incoming().startedAtMs is int && incoming().startedAtMs > 0;
     }
 
+    // Team Work planning: managers plan; members can only query their own allocations.
+    // This never expands personal timesheet, project, or private-item visibility.
+    function activePlanningPerson(workspaceId, uid) {
+      return uid is string && (get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == uid
+        || (exists(/databases/$(database)/documents/workspace_members/$(workspaceId + '_' + uid))
+          && isJoinedMemberStatus(get(/databases/$(database)/documents/workspace_members/$(workspaceId + '_' + uid)).data.status)));
+    }
+    function planningTarget(data, workspaceId) {
+      return data.projectId is string && data.itemId is string
+        && exists(/databases/$(database)/documents/projects/$(data.projectId))
+        && get(/databases/$(database)/documents/projects/$(data.projectId)).data.workspaceId == workspaceId
+        // Only called after isWorkspaceAdmin. That role already grants project
+        // access in canReadProject; avoid repeating its expensive membership graph.
+        && (data.itemId == '' || (
+          exists(/databases/$(database)/documents/tasks/$(data.itemId))
+          && get(/databases/$(database)/documents/tasks/$(data.itemId)).data.workspaceId == workspaceId
+          && get(/databases/$(database)/documents/tasks/$(data.itemId)).data.projectId == data.projectId
+          && (get(/databases/$(database)/documents/tasks/$(data.itemId)).data.get('visibility', 'project') != 'private'
+            || hasDirectTaskAccess(get(/databases/$(database)/documents/tasks/$(data.itemId)).data))))
+        && data.activity is string && data.activity.size() > 0 && data.activity.size() <= 160
+        && data.activity.matches('.*\\S.*');
+    }
+    function planningRevision() {
+      return incoming().revision is int && incoming().revision > 0
+        && incoming().revision == (resource == null ? 1 : resource.data.revision + 1)
+        && incoming().updatedAt == request.time;
+    }
+    function validPlanWeek(week) {
+      return week.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+    match /workspaces/{workspaceId}/team_weeks/{week}/capacities/{personId} {
+      allow read: if isWorkspaceAdmin(workspaceId) || (resource != null && isWorkspaceParticipant(workspaceId) && resource.data.personId == request.auth.uid);
+      allow create, update: if isWorkspaceAdmin(workspaceId) && validPlanWeek(week)
+        && incoming().keys().hasOnly(['personId', 'minutes', 'unavailable', 'reserve', 'revision', 'updatedAt'])
+        && incoming().personId == personId && activePlanningPerson(workspaceId, personId)
+        && incoming().minutes is int && incoming().minutes >= 0 && incoming().minutes <= 10080
+        && incoming().unavailable is int && incoming().unavailable >= 0
+        && incoming().reserve is int && incoming().reserve >= 0
+        && incoming().unavailable + incoming().reserve <= incoming().minutes && planningRevision();
+    }
+    match /workspaces/{workspaceId}/team_weeks/{week}/allocations/{id} {
+      allow read: if isWorkspaceAdmin(workspaceId) || (resource != null && isWorkspaceParticipant(workspaceId) && resource.data.personId == request.auth.uid);
+      allow delete: if isWorkspaceAdmin(workspaceId);
+      allow create, update: if isWorkspaceAdmin(workspaceId) && validPlanWeek(week)
+        && incoming().keys().hasOnly(['personId', 'projectId', 'itemId', 'activity', 'contribution', 'minutes', 'scopeId', 'revision', 'updatedAt'])
+        && activePlanningPerson(workspaceId, incoming().personId)
+        && incoming().contribution in ['direct', 'indirect']
+        && incoming().minutes is int && incoming().minutes >= 0 && incoming().minutes <= 10080
+        && incoming().scopeId is string
+        && planningTarget(incoming(), workspaceId) && planningRevision()
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/team_raci/$(incoming().scopeId)).data.projectId == incoming().projectId
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/team_raci/$(incoming().scopeId)).data.itemId == incoming().itemId
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/team_raci/$(incoming().scopeId)).data.activity == incoming().activity;
+    }
+    function planningRolePerson(ids, index, workspaceId) {
+      return ids.size() <= index || activePlanningPerson(workspaceId, ids[index]);
+    }
+    function planningRoles(data, workspaceId) {
+      let ids = [data.accountable].concat(data.responsible).concat(data.consulted).concat(data.informed);
+      return data.accountable is string && data.responsible is list && data.responsible.size() > 0
+        && data.consulted is list && data.informed is list && ids.size() <= 8 && ids.toSet().size() <= 6
+        && data.responsible.toSet().size() == data.responsible.size()
+        && data.consulted.toSet().size() == data.consulted.size() && data.informed.toSet().size() == data.informed.size()
+        && !(data.accountable in data.consulted) && !(data.accountable in data.informed)
+        && !data.responsible.hasAny(data.consulted) && !data.responsible.hasAny(data.informed)
+        && !data.consulted.hasAny(data.informed)
+        && planningRolePerson(ids,0,workspaceId) && planningRolePerson(ids,1,workspaceId)
+        && planningRolePerson(ids,2,workspaceId) && planningRolePerson(ids,3,workspaceId)
+        && planningRolePerson(ids,4,workspaceId) && planningRolePerson(ids,5,workspaceId)
+        && planningRolePerson(ids,6,workspaceId) && planningRolePerson(ids,7,workspaceId);
+    }
+    match /workspaces/{workspaceId}/team_raci/{id} {
+      allow read: if isWorkspaceAdmin(workspaceId) || (isWorkspaceParticipant(workspaceId)
+        && resource != null && (resource.data.accountable == request.auth.uid
+          || request.auth.uid in resource.data.responsible || request.auth.uid in resource.data.consulted || request.auth.uid in resource.data.informed));
+      allow create, update: if isWorkspaceAdmin(workspaceId)
+        && incoming().keys().hasOnly(['projectId', 'itemId', 'activity', 'accountable', 'responsible', 'consulted', 'informed', 'revision', 'updatedAt'])
+        && planningTarget(incoming(), workspaceId) && planningRevision() && planningRoles(incoming(), workspaceId);
+    }
+
     // Stakeholders
     function isValidStakeholder(data) {
        return data.keys().hasAll(['userId', 'workspaceId', 'name', 'createdAt'])
