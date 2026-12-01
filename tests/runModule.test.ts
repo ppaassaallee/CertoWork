@@ -7,11 +7,13 @@ import { resolveFeatureFlag } from "../src/lib/featureFlags.ts";
 import { RUN_STORE_ACTIONS } from "../src/run/data/RunStore.tsx";
 import { lastRunWorld, openRunWorldCount, readRunReturn, rememberRunReturn } from "../src/run/nav.ts";
 import { runDocumentPath } from "../worker/runAssets.js";
+import { WORKSPACE_DESTINATIONS } from "../src/lib/workspaceNavigation";
 
 test("Run is a Certo module in the sidebar and opens the desk", () => {
   assert.equal(resolveFeatureFlag("commandRun", { environment: "test" }), false);
   const desk = readFileSync("src/components/DelivereeWorkspace.tsx", "utf8");
-  assert.match(desk, /data-testid="nav-certo-run"/);
+  assert.equal(WORKSPACE_DESTINATIONS["certo-run"].path, "/run");
+  assert.match(desk, /<WorkspaceNavigation[\s\S]*?runAllowed=\{runAllowed\}/);
   assert.match(desk, /data-testid="nav-certo-run-count"/);
   assert.match(desk, /navigate\("\/run"\)/);
   assert.match(desk, /CertoRunDeskLazy/);

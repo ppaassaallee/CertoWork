@@ -36,7 +36,6 @@ import {
   Mic,
   MicOff,
   MoreHorizontal,
-  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Phone,
@@ -99,7 +98,7 @@ import { useInboxRows } from "../features/inbox/useInboxRows";
 import { useAuth } from "../lib/AuthContext";
 import { TextSizeControl } from "./TextSizeControl";
 import type { JudgmentAssessment } from "../lib/judgment";
-import { actionLabel, resolveDelivereeLens } from "../lib/delivereeRoutes";
+import { actionLabel } from "../lib/delivereeRoutes";
 import { resolveFirestoreListenPacks, singleFirestoreListenPack, type FirestoreListenPacks } from "../lib/firestoreListenDiet";
 import { reconcileSubscriptionPacks, stopSubscriptionPacks } from "../lib/subscriptionPacks";
 import { isPureAiWorkspace } from "../lib/portfolioMasterImport";
@@ -413,7 +412,10 @@ import {
   type ProjectWizardDraft,
 } from "../lib/delivereeSkills";
 import { useMobileCore } from "../hooks/useMobileCore";
-import { mobileCoreFallbackPath, mobileCoreTab } from "../lib/mobileCore";
+import { mobileCoreTab, MOBILE_CORE_MAX_WIDTH } from "../lib/mobileCore";
+import { activeWorkspaceDestination, usesPhoneHomeLayout, workspaceLens } from "../lib/workspaceNavigation";
+import { WorkspaceNavigation, WorkspaceNavLink } from "../features/shell/WorkspaceNavigation";
+import { WorkspacePageHeader, WorkspaceViewNav } from "./ui/WorkspacePage";
 import {
   APPLE_WIDGET_COLLECTION,
   buildAppleWidgetSnapshot,
@@ -576,13 +578,14 @@ export function DelivereeWorkspace() {
   const emailInvitesConfigured = Boolean(capabilities?.email?.configured);
   const location = useLocation();
   const navigate = useNavigate();
-  const lens = resolveDelivereeLens(location.pathname);
+  const lens = workspaceLens(location.pathname, location.search, dailyPlanEnabled);
   const listenPacks = useMemo(() => resolveFirestoreListenPacks(lens), [lens]);
   const onCollab = lens.kind === "collab";
   const [workOpened, setWorkOpened] = useState(() => !onCollab);
   const [collabOpened, setCollabOpened] = useState(() => onCollab);
   const mobileCore = useMobileCore();
-  const isPhone = useIsPhone();
+  const isPhone = useIsPhone(MOBILE_CORE_MAX_WIDTH);
+  const showPhoneOverlay = isPhone && usesPhoneHomeLayout(location.pathname, location.search);
   const [phoneCollabConversations, setPhoneCollabConversations] = useState<
     CollabConversation[]
   >([]);
@@ -794,7 +797,7 @@ export function DelivereeWorkspace() {
       projects: true,
       tables: true,
       favorites: true,
-      recent: true,
+      recent: false,
       conversations: false,
       management: false,
     };
@@ -2148,12 +2151,16 @@ export function DelivereeWorkspace() {
     currentWorkspaceMember?.financeAccess,
   );
   const canViewFinance = canOperateInvoiceQueue;
+  const activeDestination = activeWorkspaceDestination(
+    lens,
+    /^\/(finance|costs|financials)\/?$/.test(location.pathname) ? "?view=economics" : location.search,
+    { canViewFinance, runAllowed },
+  );
   useEffect(() => {
-    if (!canViewFinance) return;
-    setSidebarSections((current) =>
-      current.management ? current : { ...current, management: true },
-    );
-  }, [canViewFinance]);
+    if (activeDestination === "costs" || activeDestination === "invoices" || activeDestination === "relationships") {
+      setSidebarSections((current) => current.management ? current : { ...current, management: true });
+    }
+  }, [activeDestination]);
   const canGrantPureAiFollowers = Boolean(
     isPureAiWorkspace(workspace) &&
       (workspace?.ownerId === user?.uid ||
@@ -2451,14 +2458,6 @@ export function DelivereeWorkspace() {
     sidebarOpen,
     toggleOdysseusPanel,
   ]);
-
-  useEffect(() => {
-    if (!mobileCore) return;
-    const fallback = mobileCoreFallbackPath(location.pathname);
-    if (fallback && fallback !== location.pathname) {
-      navigate(fallback, { replace: true });
-    }
-  }, [location.pathname, mobileCore, navigate]);
 
   const ensureConversation = async (title: string) => {
     if (conversationId) return conversationId;
@@ -5801,6 +5800,12 @@ export function DelivereeWorkspace() {
       }),
     [tasks],
   );
+  const openRequestCount = requestTickets.filter((item) => {
+    const status = String(item.ticketStatus || "").toLowerCase();
+    return status === "new" || status === "in_progress" || status === "waiting" ||
+      (!status && String(item.status || "") !== "done");
+  }).length;
+  const invoiceAttentionCount = pendingInvoiceQueue.length + invoiceDocuments.filter((item) => isInvoiceOverdue(item)).length;
 
   const createRequestTicket = async (input: {
     title: string;
@@ -7089,32 +7094,12 @@ export function DelivereeWorkspace() {
         });
       }
     }
-    if (!mobileCore) return items;
-    const mobileIds = new Set([
-      "nav-home",
-      "nav-my-work",
-      "nav-projects",
-      "nav-collab",
-      "nav-settings",
-      "quick-capture",
-      "new-conversation",
-      "new-project",
-      "talk-odysseus",
-    ]);
-    return items.filter(
-      (item) =>
-        mobileIds.has(item.id) ||
-        item.id.startsWith("project-") ||
-        item.id.startsWith("nav-collab-room-") ||
-        item.id.startsWith("item-") ||
-        item.id.startsWith("recent-item-"),
-    );
+    return items;
   }, [
     activeProject,
     agentRoutines,
     canViewFinance,
     createConversation,
-    mobileCore,
     navigate,
     openChiefOfStaff,
     openProjectRecord,
@@ -7128,7 +7113,7 @@ export function DelivereeWorkspace() {
   ]);
 
   const workPane = (
-    <div className={`do-shell ${sidebarCollapsed ? "is-sidebar-collapsed" : ""} ${mobileCore ? "is-mobile-core" : ""} ${isPhone ? "is-phone-shell" : ""} ${panel === "settings" || panel === "workspace" ? "is-admin-page" : ""} do-page-${lens.kind === "more" || lens.kind === "agents" || lens.kind === "routines" ? "settings" : lens.kind === "project" || lens.kind === "my-work" || lens.kind === "inbox" || lens.kind === "invoices" || lens.kind === "feedback" || lens.kind === "requests" || lens.kind === "notes" || lens.kind === "tables" || lens.kind === "certo-run" ? "work" : lens.kind === "work" ? "work" : lens.kind}`}>
+    <div className={`do-shell ${sidebarCollapsed && !mobileCore ? "is-sidebar-collapsed" : ""} ${mobileCore ? "is-mobile-core" : ""} ${showPhoneOverlay ? "is-phone-shell" : ""} ${panel === "settings" || panel === "workspace" ? "is-admin-page" : ""}`}>
       {shortcutHelpOpen ? (
         <div aria-label={t("shortcuts.title")} aria-modal="true" className="do-skill-layer" role="dialog">
           <section className="do-skill-modal do-quick-project-modal">
@@ -7373,7 +7358,7 @@ export function DelivereeWorkspace() {
         open={noteQuickCaptureOpen}
       />
       <button
-        aria-label="Close navigation"
+        aria-label={tr("Close navigation", "Cerrar navegación")}
         className={`do-scrim ${sidebarOpen || panel ? "is-open" : ""}`}
         onClick={() => {
           setSidebarOpen(false);
@@ -7383,8 +7368,10 @@ export function DelivereeWorkspace() {
       />
 
       <aside
+        aria-hidden={mobileCore && !sidebarOpen ? true : undefined}
         className={`do-sidebar ${sidebarOpen ? "is-open" : ""}`}
         data-testid="primary-sidebar"
+        id="workspace-sidebar"
       >
         <div className="do-panel-col">
         <div className="do-brand-row">
@@ -7394,8 +7381,8 @@ export function DelivereeWorkspace() {
               setWorkspaceOpen((open) => !open);
             }}
             type="button"
-            aria-label="Workspace switcher"
-            title="Workspace switcher"
+            aria-label={tr("Workspace switcher", "Cambiar de espacio")}
+            title={tr("Workspace switcher", "Cambiar de espacio")}
           >
             <span className="do-logo">
               <CertoMark size={18} />
@@ -7407,16 +7394,16 @@ export function DelivereeWorkspace() {
             <ChevronDown className="do-brand-chevron" size={13} />
           </button>
           <button
-            aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+            aria-label={sidebarCollapsed ? tr("Expand navigation", "Ampliar navegación") : tr("Collapse navigation", "Contraer navegación")}
             className="do-sidebar-collapse"
             onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+            title={sidebarCollapsed ? tr("Expand navigation", "Ampliar navegación") : tr("Collapse navigation", "Contraer navegación")}
             type="button"
           >
             {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
           </button>
           <button
-            aria-label="Close navigation"
+            aria-label={tr("Close navigation", "Cerrar navegación")}
             className="do-mobile-close"
             onClick={() => setSidebarOpen(false)}
             type="button"
@@ -7439,107 +7426,22 @@ export function DelivereeWorkspace() {
           <kbd>⌘K</kbd>
         </button>
 
-        <nav className="do-nav-primary" aria-label="Primary">
-          <button
-            className={`do-nav-item is-home ${lens.kind === "home" ? "is-active" : ""}`}
-            data-testid="nav-home"
-            onClick={() => {
-              navigate("/home");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <Home size="sm" />
-            <span>{t("navHome")}</span>
-          </button>
-          <button
-            className={`do-nav-item is-my-work ${lens.kind === "my-work" ? "is-active" : ""}`}
-            data-testid="nav-my-work"
-            onClick={() => {
-              navigate("/my-work");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <CheckCircle2 size="sm" />
-            <span>{t("navMyWork")}</span>
-          </button>
-          <button className={`do-nav-item ${lens.kind === "timesheets" || lens.kind === "workload" ? "is-active" : ""}`} onClick={() => { navigate("/team-work"); setSidebarOpen(false); }} type="button">
-            <CalendarDays size="sm" /><span>{tr("Team Work", "Trabajo en equipo")}</span>
-          </button>
-          <button
-            className={`do-nav-item is-projects ${lens.kind === "work" || lens.kind === "project" ? "is-active" : ""}`}
-            data-testid="nav-projects"
-            onClick={() => {
-              navigate("/projects");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <Folder size="sm" />
-            <span>{t("navProjects")}</span>
-          </button>
-          <button
-            className={`do-nav-item is-notes ${lens.kind === "notes" || (lens.kind === "project" && lens.tab === "notes") ? "is-active" : ""}`}
-            data-testid="nav-notes"
-            onClick={() => {
-              navigate("/notes");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <BookOpen size="sm" />
-            <span>{t("navNotes")}</span>
-          </button>
-          <button
-            className={`do-nav-item is-approvals do-mobile-advanced ${lens.kind === "approvals" ? "is-active" : ""}`}
-            data-testid="nav-approvals"
-            onClick={() => {
-              navigate("/approvals");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <ShieldCheck size="sm" />
-            <span>{t("navApprovals")}</span>
-            {reviewItems.length > 0 && (
-              <em
-                className={`do-nav-badge ${reviewItems.some((item) => Date.now() - timestamp(item.createdAt) > 48 * 3600 * 1000) ? "is-critical" : ""}`}
-              >
-                {reviewItems.length}
-              </em>
-            )}
-          </button>
-          <button
-            className={`do-nav-item is-rutinas ${lens.kind === "routines" || lens.kind === "agents" ? "is-active" : ""}`}
-            data-testid="nav-rutinas"
-            onClick={() => {
-              navigate("/rutinas");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <Sparkles size="sm" />
-            <span>{t("navRutinas")}</span>
-          </button>
-          {runAllowed && <button
-            className={`do-nav-item is-run ${lens.kind === "certo-run" ? "is-active" : ""}`}
-            data-testid="nav-certo-run"
-            onClick={() => {
-              navigate("/run");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <Gauge size="sm" />
-            <span>{t("navCertoRun")}</span>
-            {runOpenCount > 0 && (
-              <em className="do-nav-badge" data-testid="nav-certo-run-count">{runOpenCount}</em>
-            )}
-          </button>}
-        </nav>
-
         <div className="do-sidebar-scroll">
+          <WorkspaceNavigation
+            active={activeDestination}
+            badges={{
+              approvals: reviewItems.length > 0 ? (
+                <em className={`do-nav-badge ${reviewItems.some((item) => Date.now() - timestamp(item.createdAt) > 48 * 3600 * 1000) ? "is-critical" : ""}`}>
+                  {reviewItems.length}
+                </em>
+              ) : undefined,
+              requests: openRequestCount > 0 ? <em className="do-nav-badge">{openRequestCount}</em> : undefined,
+              "certo-run": runOpenCount > 0 ? <em className="do-nav-badge" data-testid="nav-certo-run-count">{runOpenCount}</em> : undefined,
+            }}
+            onNavigate={() => setSidebarOpen(false)}
+            runAllowed={runAllowed}
+          />
+          <div className="do-sidebar-context">
           <div className="do-sidebar-section">
             <div className="do-project-list">
               {sidebarProjects.favorites.length > 0 && (
@@ -7733,137 +7635,39 @@ export function DelivereeWorkspace() {
               </div>
             )}
           </div>
-          ) : (
-          <div className="do-sidebar-section" data-testid="sidebar-tables-off">
-            <div className="do-section-head">
-              <span className="do-section-toggle" style={{ pointerEvents: "none" }}>
-                <span>{t("tables.sidebar")}</span>
-              </span>
-            </div>
-            <button
-              className="do-empty-link"
-              data-testid="enable-tables"
-              disabled={!user?.uid}
-              onClick={() => {
-                if (!user?.uid) return;
-                void enableTables(user.uid).then(() => navigate("/tables"));
-              }}
-              type="button"
-            >
-              {tr("Try Tables", "Probar tablas")}
-            </button>
-          </div>
-          )}
+          ) : null}
 
-          <div className="do-sidebar-section do-management do-mobile-advanced">
+          <div className="do-sidebar-section do-management">
             <div className="do-section-head">
               <button
+                aria-controls="workspace-tools-links"
                 aria-expanded={sidebarSections.management}
                 className="do-section-toggle"
                 data-testid="nav-management-toggle"
                 onClick={() => toggleSidebarSection("management")}
                 type="button"
               >
-                <ChevronDown
-                  className={sidebarSections.management ? "" : "is-collapsed"}
-                  size={13}
-                />
-                <span>{t("navManagement")}</span>
+                <ChevronDown className={sidebarSections.management ? "" : "is-collapsed"} size={13} />
+                <span>{tr("Workspace tools", "Herramientas del espacio")}</span>
               </button>
             </div>
             {sidebarSections.management && (
-              <div className="do-section-body">
-                <button
-                  className={`do-nav-item is-relationships ${lens.kind === "relationships" ? "is-active" : ""}`}
-                  data-testid="nav-relationships"
-                  onClick={() => {
-                    navigate("/relationships");
-                    setSidebarOpen(false);
-                  }}
-                  type="button"
-                >
-                  <Network size="sm" />
-                  <span>{tr("Relationships", "Relaciones")}</span>
-                </button>
-                <button
-                  className={`do-nav-item is-requests ${lens.kind === "requests" || lens.kind === "feedback" ? "is-active" : ""}`}
-                  data-testid="nav-requests"
-                  onClick={() => {
-                    navigate("/requests");
-                    setSidebarOpen(false);
-                  }}
-                  type="button"
-                >
-                  <Inbox size="sm" />
-                  <span>{tr("Requests", "Solicitudes")}</span>
-                  {requestTickets.filter((item) => {
-                    const status = String(item.ticketStatus || "").toLowerCase();
-                    return (
-                      status === "new" ||
-                      status === "in_progress" ||
-                      status === "waiting" ||
-                      (!status && String(item.status || "") !== "done")
-                    );
-                  }).length > 0 && (
-                    <em className="do-nav-badge">
-                      {
-                        requestTickets.filter((item) => {
-                          const status = String(item.ticketStatus || "").toLowerCase();
-                          return (
-                            status === "new" ||
-                            status === "in_progress" ||
-                            status === "waiting" ||
-                            (!status && String(item.status || "") !== "done")
-                          );
-                        }).length
-                      }
-                    </em>
-                  )}
-                </button>
-                {canViewFinance ? (
-                  <button
-                    className={`do-nav-item is-costs ${
-                      lens.kind === "work" &&
-                      lens.section === "portfolio" &&
-                      new URLSearchParams(location.search).get("view") === "economics"
-                        ? "is-active"
-                        : ""
-                    }`}
-                    data-testid="nav-costs"
-                    onClick={() => {
-                      navigate("/projects?view=economics");
-                      setSidebarOpen(false);
-                    }}
-                    type="button"
-                  >
-                    <LayoutGrid size="sm" />
-                    <span>{t("navCosts")}</span>
-                  </button>
-                ) : null}
-                <button
-                  className={`do-nav-item is-invoices ${lens.kind === "invoices" ? "is-active" : ""}`}
-                  data-testid="nav-invoices"
-                  onClick={() => {
-                    navigate(billingEnabled ? "/billing" : "/invoices");
-                    setSidebarOpen(false);
-                  }}
-                  type="button"
-                >
-                  <Receipt size="sm" />
-                  <span>{billingEnabled ? tr("Billing", "Facturación") : t("navInvoices")}</span>
-                  {(pendingInvoiceQueue.length > 0 ||
-                    invoiceDocuments.some((item) => isInvoiceOverdue(item))) && (
-                    <em className="do-nav-badge">
-                      {pendingInvoiceQueue.length +
-                        invoiceDocuments.filter((item) => isInvoiceOverdue(item)).length}
-                    </em>
-                  )}
-                </button>
-              </div>
+              <nav aria-label={tr("Workspace tools", "Herramientas del espacio")} className="do-section-body" id="workspace-tools-links">
+                <WorkspaceNavLink active={activeDestination} id="relationships" onClick={() => setSidebarOpen(false)} />
+                {canViewFinance && <WorkspaceNavLink active={activeDestination} id="costs" onClick={() => setSidebarOpen(false)} />}
+                <WorkspaceNavLink
+                  active={activeDestination}
+                  badge={invoiceAttentionCount > 0 ? <em className="do-nav-badge">{invoiceAttentionCount}</em> : undefined}
+                  id="invoices"
+                  label={billingEnabled ? tr("Billing", "Facturación") : undefined}
+                  onClick={() => setSidebarOpen(false)}
+                  to={billingEnabled ? "/billing" : undefined}
+                />
+              </nav>
             )}
           </div>
 
-          {sidebarSections.conversations && <div className="do-sidebar-section do-conversations">
+          <div className="do-sidebar-section do-conversations">
             <div className="do-section-head">
               <button
                 aria-expanded={sidebarSections.conversations}
@@ -7875,23 +7679,23 @@ export function DelivereeWorkspace() {
                   className={sidebarSections.conversations ? "" : "is-collapsed"}
                   size={13}
                 />
-                <span>Conversations</span>
+                <span>{tr("Conversations", "Conversaciones")}</span>
               </button>
-              <span className="do-section-actions">
+              {sidebarSections.conversations && <span className="do-section-actions">
                 <button
-                  aria-label="Search conversations"
+                  aria-label={tr("Search conversations", "Buscar conversaciones")}
                   onClick={() => setSearchOpen((open) => !open)}
                   type="button"
                 >
                   <Search size={13} />
                 </button>
                 <button
-                  aria-label="New conversation"
+                  aria-label={tr("New conversation", "Nueva conversación")}
                   className="do-new-conversation-inline"
                   data-testid="new-conversation"
                   disabled={creatingConversation}
                   onClick={createConversation}
-                  title="New conversation (N)"
+                  title={tr("New conversation", "Nueva conversación")}
                   type="button"
                 >
                   {creatingConversation ? (
@@ -7900,16 +7704,16 @@ export function DelivereeWorkspace() {
                     <Plus size={13} />
                   )}
                 </button>
-              </span>
+              </span>}
             </div>
             {sidebarSections.conversations && (
             <>
             {searchOpen && (
               <input
-                aria-label="Search conversations"
+                aria-label={tr("Search conversations", "Buscar conversaciones")}
                 autoFocus
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search"
+                placeholder={t("headerSearch")}
                 value={search}
               />
             )}
@@ -7997,25 +7801,17 @@ export function DelivereeWorkspace() {
             )}
             </>
             )}
-          </div>}
+          </div>
+          </div>
         </div>
 
-        <nav className="do-nav-admin" aria-label="Workspace administration">
-          <button
-            className={`do-nav-item ${lens.kind === "settings" || (lens.kind === "more" && lens.section === "workspace") ? "is-active" : ""}`}
-            data-testid="nav-admin-settings"
-            onClick={() => {
-              navigate("/settings");
-              setSidebarOpen(false);
-            }}
-            type="button"
-          >
-            <Settings size="sm" />
-            <span>{tr("Admin & settings", "Administración y ajustes")}</span>
-            {accessRequests.length > 0 && (
-              <em className="do-menu-badge">{accessRequests.length}</em>
-            )}
-          </button>
+        <nav className="do-nav-admin" aria-label={tr("Workspace administration", "Administración del espacio")}>
+          <WorkspaceNavLink
+            active={activeDestination}
+            badge={accessRequests.length > 0 ? <em className="do-menu-badge">{accessRequests.length}</em> : undefined}
+            id="settings"
+            onClick={() => setSidebarOpen(false)}
+          />
           <button
             className="do-nav-item do-mobile-advanced"
             data-testid="nav-help"
@@ -8035,7 +7831,7 @@ export function DelivereeWorkspace() {
           <button
             aria-expanded={workspaceOpen}
             aria-haspopup="menu"
-            aria-label="Workspace and account"
+            aria-label={tr("Workspace and account", "Espacio y cuenta")}
             onClick={() => setWorkspaceOpen((open) => !open)}
             type="button"
           >
@@ -8050,7 +7846,7 @@ export function DelivereeWorkspace() {
           </button>
           {workspaceOpen && (
             <div className="do-account-menu" data-testid="workspace-switcher-menu" role="menu">
-              <span className="do-account-menu-label">Workspaces</span>
+              <span className="do-account-menu-label">{tr("Workspaces", "Espacios de trabajo")}</span>
               {runAllowed && <button
                 data-testid="menu-certo-run"
                 onClick={() => {
@@ -8075,11 +7871,8 @@ export function DelivereeWorkspace() {
                   {item.name}
                 </button>
               ))}
-              <button onClick={() => { toggleSidebarSection("conversations"); setWorkspaceOpen(false); }} type="button">
-                <MessageSquare size={14} /> Conversations
-              </button>
               <div className="do-account-menu-preference">
-                <span>Text size</span>
+                <span>{tr("Text size", "Tamaño del texto")}</span>
                 <TextSizeControl compact />
               </div>
               <button
@@ -8096,7 +7889,7 @@ export function DelivereeWorkspace() {
                 )}
               </button>
               <button onClick={logOut} type="button">
-                Sign out
+                {tr("Sign out", "Cerrar sesión")}
               </button>
             </div>
           )}
@@ -8107,6 +7900,8 @@ export function DelivereeWorkspace() {
       <main className={`do-main${centerView === "run" ? " is-run-module" : ""}`}>
         <header className="do-header">
           <button
+            aria-controls="workspace-sidebar"
+            aria-expanded={sidebarOpen}
             aria-label={t("openNav")}
             className="do-icon-button do-menu-button"
             onClick={() => setSidebarOpen(true)}
@@ -8141,9 +7936,11 @@ export function DelivereeWorkspace() {
                               ? [{ label: t("myWorkThisWeek") }]
                               : lens.section === "week"
                                 ? [{ label: tr("Events", "Eventos") }]
-                            : lens.section === "captured"
-                              ? [{ label: tr("Captured", "Capturados") }]
-                            : [{ label: tr("Assigned", "Asignados") }]),
+                                : lens.section === "captured"
+                                  ? [{ label: tr("Captured", "Capturas") }]
+                                  : lens.section === "reviews"
+                                    ? [{ label: tr("Reviews", "Revisiones") }]
+                                    : [{ label: tr("My items", "Mis ítems") }]),
                     ]
                   : []),
                 ...(lens.kind === "requests"
@@ -8159,8 +7956,10 @@ export function DelivereeWorkspace() {
                           : lens.section === "resolved"
                             ? [{ label: tr("Resolved", "Resueltas") }]
                             : lens.section === "new"
-                              ? [{ label: tr("New", "Nuevas") }]
-                              : [{ label: tr("Inbox", "Bandeja") }]),
+                              ? [{ label: tr("New request", "Nueva solicitud") }]
+                              : lens.section === "reports"
+                                ? [{ label: tr("Bugs and ideas", "Errores e ideas") }]
+                                : [{ label: tr("Inbox", "Bandeja") }]),
                     ]
                   : []),
                 ...(lens.kind === "notes"
@@ -8180,11 +7979,16 @@ export function DelivereeWorkspace() {
                           : []),
                     ]
                   : []),
-                ...(lens.kind === "invoices" ? [{ label: t("navInvoices") }] : []),
+                ...(lens.kind === "invoices" ? [{ label: billingEnabled ? tr("Billing", "Facturación") : t("navInvoices") }] : []),
                 ...(lens.kind === "relationships"
                   ? [{ label: tr("Relationships", "Relaciones") }]
                   : []),
-                ...(lens.kind === "timesheets" || lens.kind === "workload" ? [{ label: tr("Team Work", "Trabajo en equipo") }] : []),
+                ...(lens.kind === "timesheets" || lens.kind === "workload" ? [
+                  { label: tr("Team Work", "Trabajo en equipo"), onClick: () => navigate("/team-work") },
+                  { label: lens.kind === "workload" || lens.section === "planning" ? tr("Team planning", "Planificación del equipo") : tr("Timesheets", "Hojas de horas") },
+                ] : []),
+                ...(lens.kind === "certo-run" && runAllowed ? [{ label: t("navCertoRun") }] : []),
+                ...(lens.kind === "tables" || lens.kind === "tables-dashboard" ? [{ label: activeTable?.name || tr("Tables", "Tablas") }] : []),
                 ...(lens.kind === "feedback"
                   ? [
                       {
@@ -8228,10 +8032,10 @@ export function DelivereeWorkspace() {
           </div>
           <div className="do-header-center">
             <button
-              aria-label="Open command palette"
+              aria-label={tr("Search workspace", "Buscar en el espacio")}
               className="do-top-search"
               onClick={() => setCommandPaletteOpen(true)}
-              title="Command palette (⌘K)"
+              title={tr("Search workspace (⌘K)", "Buscar en el espacio (⌘K)")}
               type="button"
             >
               <Search size={15} />
@@ -8293,7 +8097,7 @@ export function DelivereeWorkspace() {
                 aria-expanded={createMenuOpen}
                 aria-haspopup="menu"
                 aria-label={t("headerCreate")}
-                className="cw-btn cw-btn-primary cw-btn-sm"
+                className="cw-btn cw-btn-secondary cw-btn-sm"
                 onClick={() => setCreateMenuOpen((open) => !open)}
                 title={t("headerCreate")}
                 type="button"
@@ -8304,7 +8108,7 @@ export function DelivereeWorkspace() {
               {createMenuOpen && createPortal(
                 <>
                   <button
-                    aria-label="Close create menu"
+                    aria-label={tr("Close create menu", "Cerrar menú de creación")}
                     className="do-create-menu-backdrop"
                     onClick={() => setCreateMenuOpen(false)}
                     type="button"
@@ -8315,7 +8119,10 @@ export function DelivereeWorkspace() {
                     style={{ top: createMenuPos.top, right: createMenuPos.right }}
                   >
                     <button onClick={() => { setCreateMenuOpen(false); setQuickCaptureOpen(true); }} type="button">
-                      {t("createTask")}
+                      {tr("Work item", "Ítem de trabajo")}
+                    </button>
+                    <button onClick={() => { setCreateMenuOpen(false); setNoteQuickCaptureOpen(true); }} type="button">
+                      {tr("Note", "Nota")}
                     </button>
                     <button onClick={() => { setCreateMenuOpen(false); openQuickProject(); }} type="button">
                       {t("createProject")}
@@ -8323,8 +8130,8 @@ export function DelivereeWorkspace() {
                     <button className="do-mobile-advanced" onClick={() => { setCreateMenuOpen(false); uiStore.openMagicProject(); }} type="button">
                       {t("createMagicProject")}
                     </button>
-                    <button onClick={() => { setCreateMenuOpen(false); setQuickCaptureOpen(true); }} type="button">
-                      {t("createCapture")}
+                    <button onClick={() => { setCreateMenuOpen(false); navigate("/requests/new"); }} type="button">
+                      {tr("Request", "Solicitud")}
                     </button>
                     <button className="do-mobile-advanced" onClick={() => { setCreateMenuOpen(false); navigate("/report-bug"); }} type="button">
                       {t("createBug")}
@@ -8898,71 +8705,26 @@ export function DelivereeWorkspace() {
               <DailyPlanOptIn compact={Boolean(mobileCore)} />
             ) : null}
             {lens.kind === "my-work" && !dailyPlanEnabled && (
-              <div className="do-my-work-tabs" role="tablist" aria-label="My Work views">
-                <button
-                  className={lens.section === "today" ? "is-active" : ""}
-                  data-testid="my-work-today-tab"
-                  onClick={() => navigate("/my-work/today")}
-                  role="tab"
-                  aria-selected={lens.section === "today"}
-                  type="button"
-                >
-                  {t("myWorkToday")}
-                </button>
-                <button
-                  className={lens.section === "assigned" ? "is-active" : ""}
-                  onClick={() => navigate("/my-work")}
-                  role="tab"
-                  aria-selected={lens.section === "assigned"}
-                  type="button"
-                >
-                  {getLocale() === "es" ? "Mis ítems" : "My items"}
-                </button>
-                <button
-                  className={lens.section === "week" ? "is-active" : ""}
-                  data-testid="my-work-week-tab"
-                  onClick={() => navigate("/my-work/week")}
-                  role="tab"
-                  aria-selected={lens.section === "week"}
-                  type="button"
-                >
-                  <CalendarDays size={13} aria-hidden />
-                  {getLocale() === "es" ? "Eventos" : "Events"}
-                </button>
-                <details className="do-my-work-more">
-                  <summary>{getLocale() === "es" ? "Más vistas" : "More views"}</summary>
-                  <div>
-                  <button className={lens.section === "inbox" ? "is-active" : ""} onClick={() => navigate("/my-work/inbox")} type="button">{t("myWorkInbox")}</button>
-                  <button className={lens.section === "waiting" ? "is-active" : ""} onClick={() => navigate("/my-work/waiting")} type="button">{t("myWorkWaiting")}</button>
-                  {isOverviewEnabled() && <button onClick={() => setShowMyWorkOverview((visible) => !visible)} type="button">{getLocale() === "es" ? "Resumen" : "Overview"}</button>}
-                  <button
-                  className={lens.section === "this_week" ? "is-active" : ""}
-                  data-testid="my-work-this-week-tab"
-                  onClick={() => navigate("/my-work/this-week")}
-                  role="tab"
-                  aria-selected={lens.section === "this_week"}
-                  type="button"
-                >
-                  {t("myWorkThisWeek")}
-                </button>
-                <button
-                  className={lens.section === "captured" ? "is-active" : ""}
-                  data-testid="my-work-captured-tab"
-                  onClick={() => navigate("/my-work/captured")}
-                  type="button"
-                >
-                  Captured
-                </button>
-                <button
-                  className={lens.section === "reviews" ? "is-active" : ""}
-                  data-testid="my-work-reviews-tab"
-                  onClick={() => navigate("/my-work/reviews")}
-                  type="button"
-                >
-                  {getLocale() === "es" ? "Revisiones" : "Reviews"}
-                </button>
-                  </div>
-                </details>
+              <div className="do-my-work-navigation">
+                <WorkspaceViewNav
+                  active={lens.section}
+                  items={[
+                    { id: "today", label: t("myWorkToday"), to: "/my-work/today", testId: "my-work-today-tab" },
+                    { id: "assigned", label: tr("My items", "Mis ítems"), to: "/my-work" },
+                    { id: "inbox", label: t("myWorkInbox"), to: "/my-work/inbox" },
+                    { id: "waiting", label: t("myWorkWaiting"), to: "/my-work/waiting" },
+                    { id: "this_week", label: t("myWorkThisWeek"), to: "/my-work/this-week", testId: "my-work-this-week-tab" },
+                    { id: "week", label: tr("Events", "Eventos"), to: "/my-work/week", testId: "my-work-week-tab" },
+                    { id: "captured", label: tr("Captured", "Capturas"), to: "/my-work/captured", testId: "my-work-captured-tab" },
+                    { id: "reviews", label: tr("Reviews", "Revisiones"), to: "/my-work/reviews", testId: "my-work-reviews-tab" },
+                  ]}
+                  label={tr("My Work views", "Vistas de Mi trabajo")}
+                />
+                {isOverviewEnabled() && (
+                  <button aria-pressed={showMyWorkOverview} className="cw-btn cw-btn-ghost cw-btn-sm" onClick={() => setShowMyWorkOverview((visible) => !visible)} type="button">
+                    {tr("Overview", "Resumen")}
+                  </button>
+                )}
               </div>
             )}
             {lens.kind === "my-work" && isOverviewEnabled() && showMyWorkOverview && user?.uid ? (
@@ -9660,7 +9422,8 @@ export function DelivereeWorkspace() {
               people={teamPeople(workspaceMembers, workspace.id, { id: workspace.ownerId, name: workspace.ownerId === user.uid ? user.displayName || tr("You", "Tú") : tr("Workspace owner", "Propietario del espacio") })}
               manage={workspace.ownerId === user.uid || ["owner", "admin"].includes(String(currentWorkspaceMember?.role || ""))}
               person={user.displayName || undefined} workspaceName={workspace.name}
-              tab={location.pathname === "/team-work/planning" || centerView === "workload" ? "planning" : "time"}
+              routeNavigation
+              tab={(lens.kind === "timesheets" && lens.section === "planning") || centerView === "workload" ? "planning" : "time"}
               onTab={tab => navigate(tab === "planning" ? "/team-work/planning" : "/team-work")} />
           </Suspense>
         ) : centerView === "notes" ? (
@@ -9882,12 +9645,11 @@ export function DelivereeWorkspace() {
             />
           </Suspense>
         ) : centerView === "tables" && !tablesEnabled ? (
-          <div style={{ padding: 24, maxWidth: 480 }} data-testid="tables-flag-off">
-            <h2 style={{ marginTop: 0 }}>Tables</h2>
-            <p className="cw-tables-muted">
-              Structured grids, automations, templates, and the Odysseus system builder.
-              Enable <code>flags.tables</code> (or tap below) to show this module in the sidebar.
-            </p>
+          <div className="do-panel-empty" data-testid="tables-flag-off">
+            <WorkspacePageHeader
+              description={tr("Use tables to organize structured work and connect it to projects.", "Usa tablas para organizar información y conectarla con proyectos.")}
+              title={tr("Tables", "Tablas")}
+            />
             <button
               className="do-button"
               data-testid="enable-tables-page"
@@ -9898,46 +9660,51 @@ export function DelivereeWorkspace() {
               }}
               type="button"
             >
-              Enable Tables
+              {tr("Enable tables", "Activar tablas")}
             </button>
           </div>
         ) : null}
       </main>
 
-      <nav aria-label="Mobile core" className="do-mobile-dock">
+      <nav aria-label={tr("Quick navigation", "Navegación rápida")} className="do-mobile-dock">
         <button
+          aria-current={mobileCoreTab(location.pathname) === "home" ? "page" : undefined}
           className={mobileCoreTab(location.pathname) === "home" ? "is-active" : ""}
           onClick={() => navigate("/home")}
           type="button"
         >
           <Home size={16} />
-          Home
+          {t("navHome")}
         </button>
         <button
+          aria-current={mobileCoreTab(location.pathname) === "my-work" ? "page" : undefined}
           className={mobileCoreTab(location.pathname) === "my-work" ? "is-active" : ""}
           onClick={() => navigate("/my-work")}
           type="button"
         >
           <CheckCircle2 size={16} />
-          My Work
+          {t("navMyWork")}
         </button>
         <button
+          aria-current={mobileCoreTab(location.pathname) === "projects" ? "page" : undefined}
           className={mobileCoreTab(location.pathname) === "projects" ? "is-active" : ""}
           onClick={() => navigate("/projects")}
           type="button"
         >
           <Folder size={16} />
-          Projects
+          {t("navProjects")}
         </button>
         <button
+          aria-current={mobileCoreTab(location.pathname) === "notes" ? "page" : undefined}
           className={mobileCoreTab(location.pathname) === "notes" ? "is-active" : ""}
           onClick={() => navigate("/notes")}
           type="button"
         >
           <BookOpen size={16} />
-          Notes
+          {t("navNotes")}
         </button>
         {runAllowed && <button
+          aria-current={activeDestination === "certo-run" ? "page" : undefined}
           className={location.pathname.startsWith("/run") ? "is-active" : ""}
           data-testid="dock-certo-run"
           onClick={() => navigate("/run")}
@@ -9949,7 +9716,7 @@ export function DelivereeWorkspace() {
         </button>}
       </nav>
 
-      {isPhone ? (
+      {showPhoneOverlay ? (
         <PhoneOverlayHost
           dailyPlanSlot={
             dailyPlanEnabled ? (
@@ -10114,6 +9881,8 @@ export function DelivereeWorkspace() {
             setQuickCaptureOpen(true);
           }}
           onNavigate={(to) => navigate(to)}
+          onOpenNavigation={() => setSidebarOpen(true)}
+          navigationOpen={sidebarOpen}
           onNotice={(msg) => setNotice(msg)}
           onOpenItem={(id) => openWorkOrRecord(id)}
           onOpenNote={(id) => navigate(`/notes?note=${encodeURIComponent(id)}`)}
@@ -10716,6 +10485,19 @@ export function DelivereeWorkspace() {
                   <option value="es">Español</option>
                 </select>
               </section>}
+              {location.pathname === "/settings/preferences" && !tablesEnabled && (
+                <section className="do-workspace-admin-card">
+                  <div className="do-workspace-admin-head">
+                    <strong>{tr("Tables", "Tablas")}</strong>
+                  </div>
+                  <p className="do-panel-intro">
+                    {tr("Optional. Organize structured information in tables linked to your work.", "Opcional. Organiza información estructurada en tablas vinculadas a tu trabajo.")}
+                  </p>
+                  <button className="do-button" onClick={() => navigate("/tables")} type="button">
+                    {tr("About tables", "Acerca de las tablas")}
+                  </button>
+                </section>
+              )}
               {location.pathname === "/settings/data" && isPureAiWorkspace(workspace) && workspace?.ownerId === user?.uid ? (
                 <section className="do-workspace-admin-card" data-testid="pure-ai-clear-projects">
                   <div className="do-workspace-admin-head">

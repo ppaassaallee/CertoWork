@@ -1,4 +1,7 @@
-import { Folder, Home, Inbox, CheckSquare, FileText, Sparkles, Search, MoreHorizontal, User, Check } from "../components/ui/Icon";
+import { Folder, Home, Inbox, CheckSquare, FileText, Sparkles, Search, MoreHorizontal, User, Check, Menu } from "../components/ui/Icon";
+import { t } from "../lib/i18n";
+import { useLocale } from "../lib/useLocale";
+import { destinationLabel } from "../lib/workspaceNavigation";
 import { MFab, MHeader, MIconButton, MTabBar, type MTabItem } from "./ui";
 import { useMobileChrome } from "./MobileChromeContext";
 
@@ -30,6 +33,8 @@ export function PhoneAppChrome({
   onOpenCreate,
   onMarkAllRead,
   onOpenMore,
+  navigationOpen,
+  onOpenNavigation,
 }: {
   pathname: string;
   inboxBadge?: number;
@@ -40,12 +45,16 @@ export function PhoneAppChrome({
   onOpenCreate: () => void;
   onMarkAllRead?: () => void;
   onOpenMore?: () => void;
+  navigationOpen?: boolean;
+  onOpenNavigation?: () => void;
 }) {
   const { header, sheetOpen, keyboardUp } = useMobileChrome();
+  const locale = useLocale();
   const active = phoneTabFromPath(pathname);
-  const tabs = TABS.map((t) =>
-    t.id === "inbox" ? { ...t, badge: inboxBadge } : t,
-  );
+  const tabs = TABS.map((item) => {
+    const id = item.id as PhoneTabId;
+    return { ...item, label: destinationLabel(id, locale), badge: id === "inbox" ? inboxBadge : undefined };
+  });
 
   const actions = (() => {
     if (header.actions) return header.actions;
@@ -119,6 +128,11 @@ export function PhoneAppChrome({
     <div className="m-phone-chrome" data-testid="phone-app-chrome">
       <MHeader
         actions={actions}
+        leading={onOpenNavigation && (
+          <button aria-controls="workspace-sidebar" aria-expanded={navigationOpen} aria-label={t("openNav")} className="m-icon-btn" onClick={onOpenNavigation} type="button">
+            <Menu aria-hidden size={20} />
+          </button>
+        )}
         onSubtitleClick={header.onSubtitleClick}
         subtitle={header.subtitle}
         title={header.title}

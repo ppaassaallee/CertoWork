@@ -1,0 +1,51 @@
+# Navegación y experiencia de Certo Work
+
+Certo Work se sentía como varias aplicaciones porque un mismo gesto cambiaba de significado al cruzar de módulo. «Crear» repetía la misma acción con dos nombres, algunas vistas quedaban escondidas incluso después de seleccionarlas y, en el teléfono, ciertas URLs de trabajo abrían Inicio. La prioridad es que una persona pueda **entrar, ubicarse, actuar y retomar**, sin aprender un sistema de navegación por módulo.
+
+## Hallazgos y cambios de esta entrega
+
+| Prioridad | Fricción antes | Cambio |
+| --- | --- | --- |
+| Crítica | En teléfono, el shell redirigía varias rutas a Inicio; otras abrían una pantalla de Inicio que no correspondía a la URL. | Las páginas móviles dedicadas se usan solo para las rutas que representan. El resto abre su vista real en el shell adaptable con la misma navegación; no se reemplaza su URL. Se mantienen los enlaces antiguos de Hoy y Eventos y los enlaces con nota, ítem o vista. |
+| Crítica | El compositor de Solicitudes reutilizaba el texto al cambiar de ticket o pasar de nota interna a respuesta pública. Un fallo no aclaraba si la operación se había confirmado. | Borrador separado por solicitud **y** visibilidad. Se conserva al cambiar de contexto o si falla el envío; si no se confirma, se indica que revise la conversación antes de reintentar. Un ticket abierto desde un enlace se muestra aunque la bandeja esté vacía. |
+| Alta | Solicitudes quedaba bajo Gestión, Finanzas abría Gestión automáticamente y Tablas se anunciaba aun desactivada. Un proyecto en Notas podía marcar dos destinos principales. | Menú estable: Trabajo (Inicio, Mi trabajo, Proyectos, Trabajo en equipo, Notas) y Coordinación (Solicitudes, Aprobaciones, Rutinas). Herramientas, accesos recientes y ajustes tienen un segundo nivel; la opción de Tablas queda en Preferencias. Un destino activo por navegación. Certo Run aparece solo con su autorización existente. |
+| Alta | Mi trabajo ponía el seguimiento detrás de «More views» y no siempre mostraba dónde se estaba. Solicitudes tenía su propio selector que cambiaba el idioma global. | Enlaces visibles a las vistas de Mi trabajo en el modo estándar, sin menú genérico. Solicitudes usa el idioma del espacio. Solicitudes, Aprobaciones, Horas y Planificación comparten la pauta de encabezado; Mi trabajo, Equipo, Solicitudes, Aprobaciones y vistas guardadas comparten el control de vistas. |
+| Alta | La barra repetía búsquedas y dos entradas llamaban al mismo diálogo de captura. Varias superficies competían por ser la acción principal. | Buscar queda en el menú lateral expandido y en el encabezado cuando se necesita, con el mismo atajo. Crear global es secundario y distingue ítem, nota, proyecto y solicitud. Se conservan la captura rápida, su tecla N y las demás acciones. La acción local puede ser la principal. |
+| Media | Filas por defecto de ítems exhibían campos secundarios por igual. Una descripción corta de proyecto ofrecía leer un resumen que ya se veía entero. | La vista inicial de ítems de proyecto prioriza estado, prioridad, asignación y etiquetas de contexto; los demás controles se encienden en la fila. Las vistas personalizadas y preferencias explícitas conservan sus campos. El botón de resumen solo aparece si el texto se recorta. |
+
+La navegación a una vista usa un enlace con página actual; un filtro o una vista guardada local usa un botón con estado presionado. No se presentan botones sueltos como pestañas ARIA. No se han cambiado permisos, reglas de datos, estados de negocio ni configuración de funciones. Las horas siguen siendo personales incluso para administradores; gestionar planificación y ver el plan propio siguen siendo capacidades distintas. Certo Run conserva su presentación y acceso personal.
+
+## Cobertura de la revisión
+
+El recorrido experto preguntó, para cada tarea: ¿el destino se encuentra sin conocer la estructura interna?, ¿la pantalla confirma dónde estoy?, ¿la acción primaria dice qué va a pasar?, ¿puedo volver o recuperarme sin perder trabajo? Se leyó la sesión autenticada de producción sin realizar escrituras. Las interacciones sobre la versión modificada se probaron en Chromium local, con datos de ejemplo y callbacks controlados; no es una prueba con participantes ni una medición de productividad.
+
+| Flujo | Evidencia y alcance |
+| --- | --- |
+| Entrada, cambio de espacio y recuperación | Código de acceso, alias, selector y recuperación. Inicio y selector observado en Safari. La recuperación todavía mezcla mensajes en inglés con el idioma del espacio; falta comprobar permisos, cuota y desconexión con datos aislados. |
+| Inicio, búsqueda, captura y notificaciones | Inicio y utilidades observados en Safari; código de teclado, panel y diálogos. Se conserva el atajo, se reduce duplicación y se distingue captura global de acción local. No se enviaron mensajes ni se crearon registros. |
+| Mi trabajo, fecha, calendario, Inbox y revisión | Safari confirmó el selector de vistas anterior y herramientas de filtro/orden/grupo. Código y pruebas de rutas cubren Hoy, Semana, Eventos, Capturas y Revisiones. El modo Daily Plan conserva su control y configuración; falta prueba manual integral con conexión de calendario. |
+| Proyectos, ítems, portafolio y vistas guardadas | Cartera y Nuevo proyecto observados en Safari; código de jerarquía, vistas y detalles. Prueba del encabezado real confirma el resumen corto/largo. Conviene validar el caso de muchos campos configurados, operaciones masivas y tablas grandes en teléfonos/teclado. |
+| Solicitudes y reportes | Safari confirmó Service Desk, Nueva solicitud, filtros y reportes. Fixture del módulo real cubre bandejas, vuelta/avance, formulario, enlace a ticket resuelto, aislamiento de borradores y error. No se probó el portal externo con solicitudes reales. |
+| Aprobaciones | Safari confirmó Pendientes/Aprobadas/Rechazadas. Fixture real prueba el acceso desde el menú móvil, estado seleccionado y filtro por teclado. Lo pendiente: reemplazar detalles técnicos en bruto por un resumen de impacto cuando sea posible. |
+| Trabajo en equipo y horas personales | Safari confirmó Horas, Planificación, temporizador y entrada de horas. Fixtures reales cubren matriz, capacidad/RACI, filtros, móvil, modo miembro y guardado en memoria. Pruebas de reglas y código conservan la separación de horas/plan. |
+| Notas y colaboración | Código de cuadernos, editor, notas vinculadas e Inbox de conversaciones. La nota de un proyecto pertenece a Proyectos y los enlaces profundos no se sustituyen por la lista móvil. Guardado automático, Collab y permisos de notas requieren recorridos por rol. |
+| Rutinas, Odysseus y agentes | Destinos observados en el menú y código de biblioteca, detalle, ejecución y aprobaciones. Se conserva el acceso; quedan distintas convenciones de idioma y controles de ejecución. No se lanzaron automatizaciones. |
+| Relaciones, Dirección y Tablas | Código de mapa, dashboard, tablas y flujos relacionados; Relaciones y la invitación a Tablas visibles en Safari. Se reorganizan accesos sin activar funciones. Falta validar densidad, equivalencia teclado/táctil y estados de datos denegados. |
+| Costos, Facturas y portales | Costos y Facturas se observaron en el menú. Chromium abre el componente real de Facturas en móvil con datos vacíos; no simula permisos ni operó pagos. Billing avanzado y portales públicos revisados por estructura, no ejecutados en producción. |
+| Certo Run | Se observó únicamente el destino permitido en Safari. La nueva prueba de navegador verifica política de ruta móvil con un sustituto, no el escritorio de Run completo; las comprobaciones existentes validan acceso privado y sus flujos propios. |
+
+La primera sesión sin acompañamiento debería verificar cuatro tareas antes de ampliar el rediseño: encontrar trabajo de hoy, retomar un ítem de proyecto, pasar de solicitud a seguimiento, y distinguir registro de horas de planificación. Medir finalización y desvíos, capacidad de retomar y confianza en qué se guardó; no usar cantidad de clics o volumen como sustituto de productividad.
+
+## Criterios usados
+
+- El estado visible, la coherencia de controles, la prevención de errores y el reconocimiento guían ubicación y etiquetas. Ocultar todo obligaría a recordar rutas; por eso las vistas frecuentes están a la vista y la edición secundaria aparece donde se usa. [Heurísticas de Nielsen](https://www.nngroup.com/articles/ten-usability-heuristics/), [estructura de menús de W3C WAI](https://www.w3.org/WAI/tutorials/menus/structure/).
+- El estudio de diario de Czerwinski, Horvitz y Wilhite documenta dificultad al recuperar tareas interrumpidas; justifica conservar señales de contexto, accesos recientes y enlaces directos como hipótesis de diseño, no un ahorro de tiempo demostrado en Certo. [A Diary Study of Task Switching and Interruptions](https://erichorvitz.com/taskdiary.pdf).
+- Kaur y colegas estudiaron el momento de transiciones y pausas con trabajadores de información. La implicación para Certo es mantener la atención sobre la tarea en curso y hacer disponibles las transiciones deliberadas, no añadir avisos como sustituto de un flujo claro. [Optimizing for Happiness and Productivity](https://www.microsoft.com/en-us/research/wp-content/uploads/2020/02/Modeling-Opportune-Moments-for-Transitions-and-Breaks-at-Work.pdf).
+- Los resultados de Microsoft Research sobre percepción de productividad de desarrolladores son contextuales, no una regla universal. El criterio de producto sigue siendo progreso de trabajo significativo con contexto y confianza, no la actividad individual. [Software Developers’ Perceptions of Productivity](https://www.microsoft.com/en-us/research/publication/software-developers-perceptions-of-productivity/).
+
+## Repetir las comprobaciones
+
+- `npm test` y `npm run build`.
+- `npx playwright test -c playwright.workspace-navigation.config.ts` produce evidencia de navegación y del formulario, una pantalla de lectura y el menú móvil bajo `test-results/workspace-navigation/`.
+- `npx playwright test -c playwright.team.config.ts` produce la evidencia de matriz densa y editor móvil bajo `test-results/team/`.
+- Mantener fuera del repositorio cualquier captura que contenga registros de producción.

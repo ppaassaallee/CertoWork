@@ -7,6 +7,7 @@ import {
   lensToPath,
   resolveDelivereeLens,
 } from "../src/lib/delivereeRoutes";
+import { activeWorkspaceDestination, COORDINATION_DESTINATIONS, DAILY_DESTINATIONS } from "../src/lib/workspaceNavigation";
 
 test("canonical IA routes resolve to mental-model lenses", () => {
   assert.deepEqual(resolveDelivereeLens("/home"), { kind: "home" });
@@ -131,20 +132,16 @@ test("primary sidebar keeps essentials short; management is secondary", () => {
     resolve("src/components/agents/AgentsLibrary.tsx"),
     "utf8",
   );
-  assert.match(source, /data-testid="nav-home"/);
-  assert.match(source, /data-testid="nav-my-work"/);
-  assert.match(source, /data-testid="nav-projects"/);
+  assert.deepEqual(DAILY_DESTINATIONS, ["home", "my-work", "projects", "team-work", "notes"]);
+  assert.deepEqual(COORDINATION_DESTINATIONS, ["requests", "approvals", "rutinas"]);
+  assert.match(source, /<WorkspaceNavigation/);
   const notes = readFileSync(resolve("src/components/NotesWorkspace.tsx"), "utf8");
-  assert.match(source, /data-testid="nav-notes"/);
   assert.match(notes, /data-testid="notes-workspace"/);
-  assert.match(source, /data-testid="nav-rutinas"/);
-  assert.match(source, /data-testid="nav-approvals"/);
   assert.match(source, /data-testid="nav-management-toggle"/);
-  assert.match(source, /data-testid="nav-costs"/);
-  assert.match(source, /data-testid="nav-invoices"/);
+  assert.match(source, /canViewFinance && <WorkspaceNavLink[^\n]*id="costs"/);
+  assert.match(source, /id="invoices"/);
   assert.doesNotMatch(source, /data-testid="nav-feedback"/);
-  assert.match(source, /data-testid="nav-requests"/);
-  assert.match(source, /data-testid="nav-admin-settings"/);
+  assert.match(source, /id="settings"/);
   assert.match(source, /data-testid="new-conversation"/);
   assert.doesNotMatch(source, /data-testid="nav-agents"/);
   assert.doesNotMatch(source, /className="do-new-conversation"/);
@@ -159,15 +156,9 @@ test("primary sidebar keeps essentials short; management is secondary", () => {
   assert.doesNotMatch(source, /data-testid="nav-dashboard"/);
   assert.doesNotMatch(source, /data-testid="nav-workload"/);
   assert.doesNotMatch(source, /do-odiseus-hire/);
-  assert.match(source, /t\("navManagement"\)/);
+  assert.match(source, /tr\("Workspace tools", "Herramientas del espacio"\)/);
   assert.match(source, /data-testid="sidebar-search"/);
   assert.match(source, /data-testid="my-work-shell"/);
-  // Rutinas lives in the primary rail, not buried under Management.
-  const primaryChunk = source.slice(
-    source.indexOf('aria-label="Primary"'),
-    source.indexOf("do-sidebar-scroll"),
-  );
-  assert.match(primaryChunk, /data-testid="nav-rutinas"/);
   assert.match(agents, /data-testid="agents-home"/);
   assert.match(agents, /data-testid="agents-library"/);
   assert.match(agents, /do-agents-list/);
@@ -179,6 +170,20 @@ test("primary sidebar keeps essentials short; management is secondary", () => {
     source,
     /lens\.section === "automations"[\s\S]*lens\.section === "activity"[\s\S]*: \[\]/,
   );
+});
+
+test("each deep link belongs to one navigation destination", () => {
+  const here = (path: string, search = "", role = {}) => activeWorkspaceDestination(resolveDelivereeLens(path), search, role);
+  assert.equal(here("/work/projects/a/notes"), "projects");
+  assert.equal(here("/notes", "?note=42"), "notes");
+  assert.equal(here("/workload"), "team-work");
+  assert.equal(here("/team-work/planning/"), "team-work");
+  assert.equal(here("/requests/waiting", "?ticket=1"), "requests");
+  assert.equal(here("/workspace/supportops"), "requests");
+  assert.equal(here("/projects", "?view=economics"), "projects");
+  assert.equal(here("/projects", "?view=economics", { canViewFinance: true }), "costs");
+  assert.equal(here("/run/week"), null);
+  assert.equal(here("/run/week", "", { runAllowed: true }), "certo-run");
 });
 
 test("project breadcrumb walks Workspace, Projects, then the project", () => {

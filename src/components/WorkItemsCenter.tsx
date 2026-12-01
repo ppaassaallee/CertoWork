@@ -282,7 +282,8 @@ type Props = {
   compact?: boolean;
   forceMode?: WorkItemsViewMode;
   /** Canonical My Work view; outer Filter/Sort/Group/Customize own these settings. */
-  savedView?: Pick<SavedView, "id" | "columns" | "sort" | "groupBy" | "density" | "showSubtasks" | "filters">;
+  savedView?: Pick<SavedView, "id" | "columns" | "sort" | "groupBy" | "density" | "showSubtasks" | "filters"> &
+    Partial<Pick<SavedView, "isDefault">>;
   /** The saved-views bar already owns filter, sort, and group. */
   externalFilterBar?: boolean;
   /** Parent chrome owns the show/hide done control. */
@@ -1099,6 +1100,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
   const bounceTimer = useRef<number | null>(null);
   const [boardViewers, setBoardViewers] = useState<KanbanPresence[]>([]);
   const [openAttr, setOpenAttr] = useState<string | null>(null);
+  const [expandedFieldRow, setExpandedFieldRow] = useState<string | null>(null);
   const [attrAnchor, setAttrAnchor] = useState<{ top: number; right: number; bottom: number } | null>(null);
   const [createAttr, setCreateAttr] = useState<string | null>(null);
   const [myWorkRowActions, setMyWorkRowActions] = useState<RowQuickAction[]>(() =>
@@ -2903,9 +2905,33 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     );
   };
 
-  const renderAttributeIcons = (item: any) => (
-    <div className="do-item-attrs" data-testid="item-attr-icons">
+  const renderAttributeIcons = (item: any) => {
+    const compactProjectFields = !isMyWork && savedView?.isDefault === true &&
+      visibleItemColumns.length === defaultItemColumns.length &&
+      defaultItemColumns.every((column, index) => visibleItemColumns[index] === column);
+    const fieldsExpanded = expandedFieldRow === String(item.id);
+    const visibleAttributes = compactProjectFields && !fieldsExpanded
+      ? rowAttributeColumns.filter((column) => column === "status" || column === "assignees" || column === "priority")
+      : rowAttributeColumns;
+    return (
+    <div className={`do-item-attrs${compactProjectFields && fieldsExpanded ? " is-expanded" : ""}`} data-testid="item-attr-icons">
       {renderPinnedLabels(item)}
+      {compactProjectFields && (
+        <button
+          aria-expanded={fieldsExpanded}
+          aria-label={`${fieldsExpanded ? tr("Hide extra fields for", "Ocultar campos adicionales de") : tr("Edit more fields for", "Editar más campos de")} ${title(item)}`}
+          className="do-item-attr-btn do-item-fields-toggle"
+          onClick={() => {
+            setOpenAttr(null);
+            setAttrAnchor(null);
+            setExpandedFieldRow(fieldsExpanded ? null : String(item.id));
+          }}
+          title={fieldsExpanded ? tr("Hide extra fields", "Ocultar campos adicionales") : tr("Edit more fields", "Editar más campos")}
+          type="button"
+        >
+          <MoreHorizontal aria-hidden size={15} />
+        </button>
+      )}
       {Array.isArray(item?.linkedDocumentIds) && item.linkedDocumentIds.length > 0 ? (
         <div className="do-item-attr is-on" key="notes" title="Linked notes">
           <span
@@ -2922,6 +2948,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
         if (isMyWork && !myWorkRowActions.includes("collab")) return null;
         const comments = Array.isArray(item?.comments) ? item.comments : [];
         const mentioned = itemMentionsViewer(item, viewerAliases);
+        if (compactProjectFields && !fieldsExpanded && !comments.length && !mentioned) return null;
         return (
           <div
             className={`do-item-attr is-collab ${comments.length || mentioned ? "is-on" : "is-off"} ${mentioned ? "is-mention" : ""}`}
@@ -2961,6 +2988,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
       })()}
       {(() => {
         if (isMyWork && !myWorkRowActions.includes("parent")) return null;
+        if (compactProjectFields && !fieldsExpanded) return null;
         const filled = Boolean(parentId(item));
         const parentItem = parentId(item) ? findPoolItem(parentId(item)) : null;
         const caption = parentItem ? title(parentItem) : "No parent";
@@ -3000,7 +3028,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
           </div>
         );
       })()}
-      {rowAttributeColumns.map((column) => {
+      {visibleAttributes.map((column) => {
         const filled = itemAttributePresent(item, column, projects, tags, parentPool);
         const caption = itemAttributeCaption(item, column, projects, tags, sprints, parentPool);
         const Icon = ATTR_ICONS[column];
@@ -3093,7 +3121,8 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
         </button>
       ) : null}
     </div>
-  );
+    );
+  };
 
   const renderRow = (
     item: any,

@@ -13,10 +13,12 @@ test("Run is denied by default, including other admins and unverified email", ()
 });
 test("Run route, navigation and writes enforce private rollout", () => {
   const shell = readFileSync("src/components/DelivereeWorkspace.tsx", "utf8");
+  const navigation = readFileSync("src/features/shell/WorkspaceNavigation.tsx", "utf8");
   assert.match(shell, /runAllowed = canUseCertoRun\(user\)/);
   assert.match(shell, /centerView === "run" && !runAllowed/);
   assert.match(shell, /canManageMembers/); // Workspace role remains separate, not a Run grant.
-  assert.match(shell, /\{runAllowed && <button[\s\S]*?data-testid="nav-certo-run"/);
+  assert.match(shell, /<WorkspaceNavigation[\s\S]*?runAllowed=\{runAllowed\}/);
+  assert.match(navigation, /runAllowed &&[\s\S]*?link\("certo-run"\)/);
   const rules = readFileSync("firestore.rules", "utf8");
   assert.match(rules, /request.auth.token.email_verified == true/);
   assert.match(rules, /canMutateRunRecord\(resource.data\) && canMutateRunRecord\(incoming\(\)\)/);

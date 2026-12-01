@@ -4,12 +4,7 @@
   padding: 28px 28px 64px;
   overflow: auto;
 }
-.cw-approvals-header h1 { margin: 0; font-size: 22px; font-weight: 600; }
-.cw-approvals-header p { margin: 6px 0 18px; color: var(--text-secondary); font-size: 14px; }
-.cw-approvals-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--border); }
-.cw-approvals-tabs button { display: flex; gap: 6px; align-items: center; padding: 10px 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
-.cw-approvals-tabs button.is-active { border-bottom-color: var(--accent); color: var(--text-primary); font-weight: 600; }
-.cw-approvals-tabs span { padding: 1px 6px; border-radius: 999px; background: var(--surface-2); font-size: 11px; }
+.cw-approvals-page > .cw-section-nav { border-bottom: 1px solid var(--border); padding-bottom: var(--space-2); }
 .cw-approvals-group { margin-top: 28px; }
 .cw-approvals-group h2 { margin: 0 0 10px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
 .cw-approvals-list { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-0); }

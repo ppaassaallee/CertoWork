@@ -1,4 +1,5 @@
 import { NativeSelect } from "../../components/ui/NativeSelect";
+import { WorkspacePageHeader } from "../../components/ui/WorkspacePage";
 import { durationLabel, civilDate, shiftDate, weekDates } from "../time/model";
 import { workload } from "./model";
 import type { PlanningView } from "./useTeamPlanning";
@@ -36,22 +37,12 @@ export function PlanningOverview(props: PlanningView) {
   } = props;
   return (
     <>
-      <header className="tw-heading">
-        <div>
-          <span className="tw-eyebrow">
-            {tr(
-              "SPACE TO DO YOUR BEST WORK",
-              "ESPACIO PARA HACER TU MEJOR TRABAJO",
-            )}
-          </span>
-          <h1>{tr("Team planning", "Planificación del equipo")}</h1>
-          <p>
-            {tr(
-              "The right work. The right people. Room to breathe.",
-              "El trabajo correcto. Las personas correctas. Espacio para imprevistos.",
-            )}
-          </p>
-        </div>
+      <WorkspacePageHeader
+        description={manage
+          ? tr("Plan workloads against your team's weekly capacity.", "Distribuye el trabajo según la capacidad semanal del equipo.")
+          : tr("See what has been planned for you this week.", "Consulta el trabajo que se planificó para ti esta semana.")}
+        title={tr("Team planning", "Planificación del equipo")}
+        actions={
         <div className="tw-week">
           <button
             aria-label={tr("Previous week", "Semana anterior")}
@@ -85,7 +76,8 @@ export function PlanningOverview(props: PlanningView) {
             {tr("This week", "Esta semana")}
           </button>
         </div>
-      </header>
+        }
+      />
       <div
         className="tw-stats"
         aria-label={tr(

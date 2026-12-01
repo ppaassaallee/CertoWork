@@ -8,24 +8,12 @@
   font-size: 14px;
 }
 .tw-tabs {
-  display: flex;
-  gap: 5px;
-  padding: 12px 28px;
-  border-bottom: 1px solid #dfe8e3;
-  background: #fff;
+  padding: var(--space-2) var(--page-gutter);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-0);
   position: sticky;
   top: 0;
   z-index: 4;
-}
-.tw-tabs button {
-  padding: 10px 18px;
-  border-radius: 9px;
-  color: #596d65;
-  font-weight: 600;
-}
-.tw-tabs button[aria-current="page"] {
-  background: #e8f3ed;
-  color: #136b5f;
 }
 .tw-planning {
   max-width: 1700px;

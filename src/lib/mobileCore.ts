@@ -13,29 +13,10 @@ export function isMobileCoreViewport(width = typeof window === "undefined" ? 102
   return width <= MOBILE_CORE_MAX_WIDTH;
 }
 
-export function mobileCoreFallbackPath(pathname: string): string | null {
-  const lens = resolveDelivereeLens(pathname);
-  if (
-    lens.kind === "agents" ||
-    lens.kind === "approvals" ||
-    lens.kind === "feedback" ||
-    lens.kind === "invoices" ||
-    lens.kind === "more"
-  ) {
-    return "/home";
-  }
-  if (lens.kind === "project" && lens.tab === "strategy") {
-    return `/work/projects/${lens.projectId}`;
-  }
-  return null;
-}
-
 export function mobileCoreTab(pathname: string): (typeof MOBILE_CORE_TABS)[number]["id"] | null {
   const lens = resolveDelivereeLens(pathname);
-  if (lens.kind === "settings" || lens.kind === "certo-run") return null;
   if (lens.kind === "notes") return "notes";
   if (lens.kind === "my-work") return "my-work";
-  if (lens.kind === "work") return "projects";
-  if (lens.kind === "project") return lens.tab === "notes" ? "notes" : "projects";
-  return "home";
+  if (lens.kind === "work" || lens.kind === "project") return "projects";
+  return lens.kind === "home" ? "home" : null;
 }

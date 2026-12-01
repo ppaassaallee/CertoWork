@@ -179,8 +179,8 @@ test("worker request reply sends through Brevo", async () => {
 
 test("workspace wires Requests nav and Capture settings", () => {
   const source = readFileSync(resolve("src/components/DelivereeWorkspace.tsx"), "utf8");
-  assert.match(source, /data-testid="nav-requests"/);
-  assert.match(source, /data-testid="my-work-captured-tab"/);
+  assert.match(source, /<WorkspaceNavigation[\s\S]*?requests: openRequestCount/);
+  assert.match(source, /testId: "my-work-captured-tab"/);
   assert.match(source, /CaptureSettingsPanel/);
   assert.match(source, /\/api\/requests\/reply/);
   assert.match(source, /RequestsCenter/);

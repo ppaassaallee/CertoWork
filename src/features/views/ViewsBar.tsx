@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { Filter, Layers, Settings2, Users, LayoutGrid } from "../../components/ui/Icon";
 import type { SavedView } from "../../lib/views/types";
 import { t } from "../../lib/i18n";
+import { localize } from "../../lib/localize";
+import { useLocale } from "../../lib/useLocale";
+import { WorkspaceViewNav } from "../../components/ui/WorkspacePage";
 
 export function ViewsBar({
   views,
@@ -24,21 +27,19 @@ export function ViewsBar({
   groupLabel?: string;
   accessory?: ReactNode;
 }) {
+  const locale = useLocale();
   return (
     <div className="cw-views-bar" data-testid="views-bar">
-      <div className="cw-views-tabs" role="tablist">
-        {views.map((view) => (
-          <button
-            className={view.id === activeViewId ? "is-active" : ""}
-            key={view.id}
-            onClick={() => onSelect(view.id)}
-            role="tab"
-            type="button"
-          >
-            {view.scope === "team" ? <Users size={12} /> : null}
-            {view.name}
-          </button>
-        ))}
+      <div className="cw-views-tabs">
+        <WorkspaceViewNav
+          active={activeViewId}
+          items={views.map((view) => ({
+            id: view.id,
+            label: <>{view.scope === "team" ? <Users aria-hidden size={12} /> : null}{view.name}</>,
+            onSelect: () => onSelect(view.id),
+          }))}
+          label={localize(locale, "Saved views", "Vistas guardadas")}
+        />
         <button className="cw-views-tab-add" onClick={onCreate} type="button">
           + {t("views.new")}
         </button>
