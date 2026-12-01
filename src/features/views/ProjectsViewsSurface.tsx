@@ -30,7 +30,9 @@ import {
   withCollaboratorAccess,
 } from "../../lib/collaborationAccess";
 import { memberPublicLabel } from "../../lib/workspaceCollaboration";
-import { getLocale, isSpanish } from "../../lib/i18n";
+import { isSpanish } from "../../lib/i18n";
+import { useLocale } from "../../lib/useLocale";
+import { localize } from "../../lib/localize";
 import { projectLifecycleStatus, viewRequestsDeletedProjects } from "../../lib/projectVisibility";
 
 type ProjectMember = {
@@ -142,8 +144,9 @@ export function ProjectsViewsSurface({
   const surface: Surface = "projects-list";
   const tasksByProject = useMemo(() => groupByProjectId(tasks), [tasks]);
   const risksByProject = useMemo(() => groupByProjectId(risks), [risks]);
-  const locale = getLocale();
+  const locale = useLocale();
   const spanish = isSpanish(locale);
+  const tr = (en: string, es: string) => localize(locale, en, es);
   const shareableMembers = useMemo(
     () => members.filter((member) => {
       const status = String(member.status || "active").toLowerCase();
@@ -365,7 +368,7 @@ export function ProjectsViewsSurface({
         <div className="do-projects-asana-list">
           <div className="do-projects-asana-head" role="row">
             <button
-              aria-label={allSelected ? "Deselect all" : "Select all visible projects"}
+              aria-label={allSelected ? tr("Deselect all", "Deseleccionar todo") : tr("Select all visible projects", "Seleccionar todos los proyectos visibles")}
               className={`do-command-select-all ${allSelected ? "is-selected" : ""} ${
                 someSelected && !allSelected ? "is-partial" : ""
               }`}
@@ -382,17 +385,25 @@ export function ProjectsViewsSurface({
                 <Circle size={14} />
               )}
             </button>
-            <span>Project</span>
-            <span>Status</span>
-            <span>Health</span>
-            <span>Stage</span>
-            <span>Owner</span>
-            <span>Due</span>
-            <span>Open</span>
+            <span>{tr("Project", "Proyecto")}</span>
+            <span>{tr("Status", "Estado")}</span>
+            <span>{tr("Health", "Salud")}</span>
+            <span>{tr("Stage", "Etapa")}</span>
+            <span>{tr("Owner", "Responsable")}</span>
+            <span>{tr("Due", "Entrega")}</span>
+            <span>{tr("Open", "Abiertos")}</span>
             <span aria-hidden="true" />
           </div>
           {applied.rows.length === 0 ? (
-            <div className="do-projects-asana-empty">No projects match this view.</div>
+            <div className="do-projects-asana-empty" role="status">
+              {tr("No projects are visible in this view.", "No hay proyectos visibles en esta vista.")}
+              {listView.filters.length > 0 && (
+                <button className="do-button" type="button" onClick={() => {
+                  setCustomizerSection("filter");
+                  setCustomizerOpen(true);
+                }}>{tr("Review filters", "Revisar filtros")}</button>
+              )}
+            </div>
           ) : (
             applied.rows.map((project) => {
               const id = String(project.id);

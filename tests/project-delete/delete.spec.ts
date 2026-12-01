@@ -62,3 +62,16 @@ test("a rejected write never claims to have deleted a project", async ({ page })
   await expect(page.getByTestId("project-bulk-feedback")).toContainText("failed");
   await expect(list).toContainText("Live project");
 });
+
+test("an empty saved view keeps its filters and offers a way to review them", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("fixture-projects", "[]"));
+  await page.reload();
+  const deleted = page.getByRole("button", { name: "Deleted projects", exact: true });
+  await deleted.click();
+  await expect(deleted).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("No projects are visible in this view.")).toBeVisible();
+  await page.getByRole("button", { name: "Review filters" }).click();
+  await expect(page.getByTestId("views-customizer")).toBeVisible();
+  await expect(deleted).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("No projects are visible in this view.")).toBeVisible();
+});
