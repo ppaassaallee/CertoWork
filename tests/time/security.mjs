@@ -117,7 +117,9 @@ const entry = {
 };
 await write(path, "member", entry);
 await read(path, "member", 200);
-for (const user of [null, "outsider", "viewer", "owner"]) await read(path, user, 403);
+for (const user of [null, "outsider", "viewer"]) await read(path, user, 403);
+await read(path, "owner", 200);
+await write(path, "owner", entry, 403);
 await write(path, "viewer", { ...entry, userId: "viewer" }, 403);
 await write("workspaces/w/time_users/outsider/entries/e", "outsider", { ...entry, userId: "outsider" }, 403);
 await write(path, "member", { ...entry, projectId: "foreign", itemId: "" }, 403);

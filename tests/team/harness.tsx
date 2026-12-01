@@ -8,6 +8,12 @@ import {
 } from "../../src/features/team/model";
 import { type teamStore } from "../../src/lib/team/storage";
 import { setLocale } from "../../src/lib/localeStore";
+import { TimeSharing } from "../../src/features/team/TimeSharing";
+import {
+  type teamCoordination,
+  type TimeSubmission,
+} from "../../src/lib/team/coordination";
+import { civilDate } from "../../src/features/time/model";
 import "../../src/index.css";
 const weeks = new Map<string, Plan>();
 const responsibilities = new Map<string, Raci>();
@@ -45,6 +51,22 @@ const repository: ReturnType<typeof teamStore> = {
   },
 };
 setLocale("en");
+const roster: { id: string; name: string }[] = [];
+const reports: (TimeSubmission & { id: string })[] = [];
+const coordination: ReturnType<typeof teamCoordination> = {
+  async loadPeople() {
+    return [...roster];
+  },
+  async addPerson(id, name) {
+    roster.push({ id, name });
+  },
+  async send(id, report) {
+    reports.push({ id, ...report });
+  },
+  async inbox() {
+    return { rows: reports, cursor: undefined, more: false };
+  },
+};
 function App() {
   const [tab, onTab] = useState<"time" | "planning">("planning");
   return (
@@ -53,28 +75,71 @@ function App() {
         <button onClick={() => setLocale("en")}>English</button>
         <button onClick={() => setLocale("es")}>Español</button>
       </nav>
-      <TeamWork
-        workspaceId="test"
-        userId="ana"
-        person="Ana"
-        people={[
-          { id: "ana", name: "Ana Martínez" },
-          { id: "ben", name: "Ben Torres" },
-          { id: "claire", name: "Claire Chen" },
-        ]}
-        manage={!location.search.includes("member")}
-        projects={[
-          { id: "p", title: "Certo platform" },
-          { id: "q", title: "Client onboarding" },
-        ]}
-        items={[
-          { id: "epic", projectId: "p", title: "Epic · Platform reliability" },
-          { id: "task", projectId: "p", title: "Task · Regression checks" },
-        ]}
-        tab={tab}
-        onTab={onTab}
-        repository={repository}
-      />
+      {location.search.includes("sharing") ? (
+        <TimeSharing
+          workspaceId="test"
+          userId="ana"
+          owner={!location.search.includes("member")}
+          people={[{ id: "ben", name: "Ben Torres" }]}
+          authors={[{ id: "ben", name: "Ben Torres" }]}
+          projects={[]}
+          repository={coordination}
+          readTime={(_workspaceId, author) => ({
+            async sheets() {
+              return [];
+            },
+            async loadWeek() {
+              return {
+                rows: [
+                  {
+                    id: "entry",
+                    workspaceId: "test",
+                    userId: author,
+                    sheetId: "default",
+                    projectId: "",
+                    itemId: "",
+                    date: civilDate(),
+                    description: author + " fixture work",
+                    minutes: 90,
+                    billable: true,
+                  },
+                ],
+                cursor: undefined,
+                more: false,
+              };
+            },
+          })}
+        />
+      ) : (
+        <TeamWork
+          workspaceId="test"
+          userId="ana"
+          person="Ana"
+          people={[
+            { id: "ana", name: "Ana Martínez" },
+            { id: "ben", name: "Ben Torres" },
+            { id: "claire", name: "Claire Chen" },
+          ]}
+          manage={!location.search.includes("member")}
+          projects={[
+            { id: "p", title: "Certo platform" },
+            { id: "q", title: "Client onboarding" },
+          ]}
+          items={[
+            {
+              id: "epic",
+              projectId: "p",
+              title: "Epic · Platform reliability",
+            },
+            { id: "task", projectId: "p", title: "Task · Regression checks" },
+          ]}
+          tab={tab}
+          onTab={onTab}
+          repository={repository}
+          coordinationRepository={coordination}
+          onCreateProject={async () => "manual-project"}
+        />
+      )}
     </>
   );
 }

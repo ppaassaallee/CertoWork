@@ -10,6 +10,8 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { teamStore } from "../../src/lib/team/storage";
+import { teamCoordination } from "../../src/lib/team/coordination";
+import { timeStore } from "../../src/lib/time/storage";
 import {
   scopeKey,
   type Allocation,
@@ -61,6 +63,103 @@ const raci: Raci = {
   revision: 0,
 };
 try {
+  const coordination = teamCoordination("w", owner.db);
+  const externalId = "external_" + "ab".repeat(16);
+  await assert.rejects(
+    teamCoordination("w", member.db).addPerson(externalId, "External QA"),
+  );
+  await coordination.addPerson(externalId, "External QA");
+  assert.deepEqual(await coordination.loadPeople(), [
+    { id: externalId, name: "External QA" },
+  ]);
+  await assert.rejects(teamCoordination("w", member.db).loadPeople());
+  await owner.store.capacity(week, {
+    id: externalId,
+    minutes: 600,
+    unavailable: 0,
+    reserve: 0,
+    revision: 0,
+  });
+  const externalScope = await scopeKey(
+    "p",
+    "public",
+    "External implementation",
+  );
+  const externalAllocation = await owner.store.save(
+    week,
+    {
+      ...row,
+      personId: externalId,
+      scopeId: externalScope,
+      activity: "External implementation",
+    },
+    {
+      ...raci,
+      id: externalScope,
+      activity: "External implementation",
+      responsible: [externalId],
+    },
+    ["owner", externalId, "viewer"],
+  );
+  await owner.store.remove(week, externalAllocation);
+  const ownerReview = timeStore("w", "member", owner.db);
+  assert.equal(
+    (await ownerReview.loadWeek("2026-11-24", "2026-11-24")).rows.length,
+    1,
+  );
+  await assert.rejects(ownerReview.remove("e"));
+  await assert.rejects(ownerReview.timer());
+  await assert.rejects(
+    timeStore("other", "outsider", owner.db).loadWeek(
+      "2026-11-24",
+      "2026-11-24",
+      undefined,
+      true,
+    ),
+  );
+  const submission = {
+    senderId: "member",
+    recipientId: "viewer",
+    from: "2026-11-24",
+    to: "2026-11-24",
+    rows: [
+      {
+        date: "2026-11-24",
+        description: "QA snapshot",
+        minutes: 90,
+        billable: true,
+        project: "",
+        sheet: "",
+      },
+    ],
+  };
+  const sender = teamCoordination("w", member.db);
+  await sender.send("fixture-report", submission);
+  assert.equal(
+    (await teamCoordination("w", viewer.db).inbox("viewer")).rows[0].rows[0]
+      .minutes,
+    90,
+  );
+  await assert.rejects(coordination.inbox("viewer"));
+  await assert.rejects(
+    sender.send("forged-sender", { ...submission, senderId: "owner" }),
+  );
+  await assert.rejects(
+    sender.send("foreign-recipient", {
+      ...submission,
+      recipientId: "outsider",
+    }),
+  );
+  await assert.rejects(
+    sender.send("external-recipient", {
+      ...submission,
+      recipientId: externalId,
+    }),
+  );
+  await assert.rejects(sender.send("fixture-report", submission)); // immutable; no duplicate retry
+  console.log(
+    "PASS: owner-only hours review, recipient-only inbox, immutable submission, and external planning without membership",
+  );
   await owner.store.capacity(week, {
     id: "member",
     minutes: 2400,
@@ -180,6 +279,14 @@ try {
     assert.equal(response.status, 200);
   }
   const adminStore = teamStore("w", "viewer", true, viewer.db);
+  await assert.rejects(
+    timeStore("w", "member", viewer.db).loadWeek(
+      "2026-11-24",
+      "2026-11-24",
+      undefined,
+      true,
+    ),
+  );
   const largeId = await scopeKey("p", "public", "Six participants");
   const largeRaci = {
     ...raci,

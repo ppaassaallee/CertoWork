@@ -56,9 +56,10 @@ RACI is canonical for the normalized project/item/activity scope and is shared a
 - `workspaces/{workspaceId}/team_weeks/{monday}/allocations/{id}`: person, existing project/item, activity, contribution, minutes, canonical scope and revision.
 - `.../capacities/{personId}`: working minutes, unavailable minutes, reserve and revision.
 - `workspaces/{workspaceId}/team_raci/{sha256scope}`: project/item/activity, one A, R/C/I lists and revision.
-- People come from deduplicated joined workspace accounts plus the owner. Pending invitations and stakeholder tags are not planning accounts.
+- People come from deduplicated joined workspace accounts plus the owner and explicitly added planning-only people. Planning-only people do not create accounts, invites or any other access. Pending invitations and stakeholder tags are not planning accounts.
 - Only workspace owners/admins write planning. They can view the workspace plan; members/viewers can query only their own allocations/capacity. RACI participants can read their responsibility record.
-- Existing personal timesheet rules stay private, including from workspace administrators. This release does not add access to other authors' actual hours.
+- Workspace owners can read saved hours and sheet names in their workspace, without editing another person's entries or reading their timer. Non-owner admins have no blanket timesheet access. The review picker uses the workspace member directory.
+- A member can send a snapshot of up to 50 saved entries from their own selected period and sheet(s) to another joined account in the workspace. This is an in-app delivery to **Received**, not an email, approval, or access grant to underlying entries. Only the sender and recipient can read the submitted snapshot.
 - Rules validate active people, target tenant/item consistency, minute bounds, role consistency and revisions. Private-item planning uses the existing direct-item access policy.
 - Allocation and RACI writes are atomic transactions. Stale allocation/capacity/RACI revisions fail rather than overwrite another manager's change. Duplicate creation of the same person/scope/contribution conflicts rather than silently accumulating.
 - A pending save cannot be dismissed with Escape or the close button. Deleting an allocation requires confirmation and does not delete any work item, project, recorded hours or other person's allocation.
@@ -78,4 +79,4 @@ No automatic holiday/calendar sync, payroll, approval workflow, billing, bulk sc
 - Start Firestore emulator for project `demo-certo-time` on `127.0.0.1:8097` with current `firestore.rules`, then `FIRESTORE_EMULATOR_HOST=127.0.0.1:8097 npm run test:team-security`. The script refuses another host and uses synthetic identities only.
 - `npm run test:time-ui`, `npm run test:time-security`, `npm run build`, `npm run lint`, `npm run lint:budget` and `node scripts/perf-guards.mjs` cover regressions and release gates.
 
-Publishing requires both application and Firestore-rules deployments. No migration or new composite index is required. `/timesheets` remains an alias; `/team-work` opens Timesheets, `/team-work/planning` and legacy `/workload` open planning. Local automated fixture tests are not proof of an authenticated production browser session.
+Publishing requires both application and Firestore deployments. No data migration is required; wait for the Received composite index on `time_submissions` to be ready. `/timesheets` remains an alias; `/team-work` opens Timesheets, `/team-work/planning` and legacy `/workload` open planning. Local automated fixture tests are not proof of an authenticated production browser session.

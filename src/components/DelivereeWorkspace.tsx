@@ -9422,6 +9422,12 @@ export function DelivereeWorkspace() {
               people={teamPeople(workspaceMembers, workspace.id, { id: workspace.ownerId, name: workspace.ownerId === user.uid ? user.displayName || tr("You", "Tú") : tr("Workspace owner", "Propietario del espacio") })}
               manage={workspace.ownerId === user.uid || ["owner", "admin"].includes(String(currentWorkspaceMember?.role || ""))}
               person={user.displayName || undefined} workspaceName={workspace.name}
+              reviewTeamTime={workspace.ownerId === user.uid}
+              timeAuthors={workspace.ownerId === user.uid ? [...new Map([...workspaceMembers
+                .filter(member => member.userId && !member.userId.startsWith("pending:") && (!member.workspaceId || member.workspaceId === workspace.id))
+                .map(member => [member.userId!, { id: member.userId!, name: memberPublicLabel(member) || member.userId! }] as const),
+                [user.uid, { id: user.uid, name: user.displayName || tr("You", "Tú") }] as const]).values()] : undefined}
+              onCreateProject={createNamedProject}
               routeNavigation
               tab={(lens.kind === "timesheets" && lens.section === "planning") || centerView === "workload" ? "planning" : "time"}
               onTab={tab => navigate(tab === "planning" ? "/team-work/planning" : "/team-work")} />
