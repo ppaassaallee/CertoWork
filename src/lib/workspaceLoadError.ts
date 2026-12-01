@@ -1,3 +1,6 @@
+import { localize } from "./localize";
+import type { Locale } from "./localeStore";
+
 function errorCode(error: unknown) {
   if (!error || typeof error !== "object" || !("code" in error)) return "";
   return String(error.code || "").toLowerCase();
@@ -26,24 +29,27 @@ export function isFirestoreQuotaError(error: unknown) {
     || /quota exceeded|daily quota/.test(errorMessage(error));
 }
 
-export function isFirestoreQuotaMessage(message: string) {
-  return /data service has reached its usage limit|quota exceeded|daily quota|resource-exhausted/i.test(
-    String(message || ""),
-  );
+export type WorkspaceRecoveryReason = "usage" | "membership" | "temporary" | "invite" | "approval" | "unknown";
+
+export function workspaceRecoveryReason(error: unknown): WorkspaceRecoveryReason {
+  if (isFirestoreQuotaError(error)) return "usage";
+  if (isFirestorePermissionDenied(error)) return "membership";
+  const code = errorCode(error).replace(/^firestore\//, "");
+  if (["unavailable", "deadline-exceeded"].includes(code) ||
+    /offline|timed out|not confirmed by server/.test(errorMessage(error))) return "temporary";
+  return "unknown";
 }
 
-export function workspaceLoadErrorMessage(error: unknown) {
-  if (isFirestoreQuotaError(error)) {
-    return "Certo Work's data service has reached its usage limit. Your account and connection are not the problem. An admin needs to check Firebase Firestore usage and billing before you can try again.";
+export function workspaceRecoveryMessage(reason: WorkspaceRecoveryReason, locale: Locale): string {
+  const tr = (en: string, es: string) => localize(locale, en, es);
+  switch (reason) {
+    case "usage": return tr("The data service reached a usage limit. Ask an administrator to check service usage, then try again.", "El servicio de datos alcanzó un límite de uso. Pide a un administrador que revise el consumo del servicio y vuelve a intentarlo.");
+    case "membership": return tr("Certo could not verify your access. Ask a workspace administrator to check your membership.", "Certo no pudo verificar tu acceso. Pide a un administrador del espacio que revise tu membresía.");
+    case "temporary": return tr("Certo could not confirm your data right now. Wait a moment and try again. This error did not delete your records.", "Certo no pudo confirmar tus datos en este momento. Espera un momento y vuelve a intentarlo. Este error no eliminó tus registros.");
+    case "invite": return tr("Open the invitation from your email and sign in with the same address. If you cannot find it, ask an administrator to resend it.", "Abre la invitación de tu correo e inicia sesión con esa misma dirección. Si no la encuentras, pide a un administrador que la reenvíe.");
+    case "approval": return tr("Your access request is awaiting approval. Try again after a workspace administrator approves it.", "Tu solicitud de acceso está pendiente de aprobación. Vuelve a intentarlo después de que un administrador del espacio la apruebe.");
+    default: return tr("Try again. If the problem continues, ask a workspace administrator for help.", "Vuelve a intentarlo. Si el problema continúa, pide ayuda a un administrador del espacio.");
   }
-  const code = errorCode(error);
-  if (code === "permission-denied" || code === "firestore/permission-denied") {
-    return "Certo Work couldn't access your workspace. Ask an admin to check your workspace membership and data permissions.";
-  }
-  if (code === "unavailable" || code === "deadline-exceeded" || /timed out|not confirmed by server/i.test(errorMessage(error))) {
-    return "Certo Work couldn't confirm your workspace data right now. Your records have not been cleared by this error. Wait a moment and try again; if it continues, ask an admin to check Firestore availability and usage.";
-  }
-  return "Your workspace could not be opened. Check your connection and try again.";
 }
 
 /** Firebase project used by Certo Work production (from Worker FIREBASE_PROJECT_ID). */

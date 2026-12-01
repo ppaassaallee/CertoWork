@@ -21,7 +21,7 @@ El recorrido experto preguntó, para cada tarea: ¿el destino se encuentra sin c
 
 | Flujo | Evidencia y alcance |
 | --- | --- |
-| Entrada, cambio de espacio y recuperación | Código de acceso, alias, selector y recuperación. Inicio y selector observado en Safari. La recuperación todavía mezcla mensajes en inglés con el idioma del espacio; falta comprobar permisos, cuota y desconexión con datos aislados. |
+| Entrada, cambio de espacio y recuperación | Código de acceso, alias, selector y recuperación. Inicio y selector observados en Safari. La recuperación anterior al espacio ya distingue cuota, membresía, fallos temporales, invitación y aprobación en inglés y español. Las pruebas cubren clasificación y mensajes; falta un recorrido autenticado controlado por cada causa. |
 | Inicio, búsqueda, captura y notificaciones | Inicio y utilidades observados en Safari; código de teclado, panel y diálogos. Se conserva el atajo, se reduce duplicación y se distingue captura global de acción local. No se enviaron mensajes ni se crearon registros. |
 | Mi trabajo, fecha, calendario, Inbox y revisión | Safari confirmó el selector de vistas anterior y herramientas de filtro/orden/grupo. Código y pruebas de rutas cubren Hoy, Semana, Eventos, Capturas y Revisiones. El modo Daily Plan conserva su control y configuración; falta prueba manual integral con conexión de calendario. |
 | Proyectos, ítems, portafolio y vistas guardadas | Cartera y Nuevo proyecto observados en Safari; código de jerarquía, vistas y detalles. Prueba del encabezado real confirma el resumen corto/largo. Conviene validar el caso de muchos campos configurados, operaciones masivas y tablas grandes en teléfonos/teclado. |

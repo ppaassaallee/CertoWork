@@ -34,7 +34,7 @@ import {
   pickPreferredWorkspace,
 } from './pureAiPortfolioFollowers';
 import { remapWorkspaceAccessAfterInviteAccept } from './inviteAcceptRemap';
-import { isFirestoreQuotaError, workspaceLoadErrorMessage } from './workspaceLoadError';
+import { isFirestoreQuotaError, workspaceRecoveryReason, type WorkspaceRecoveryReason } from './workspaceLoadError';
 import { shouldReloadWorkspace } from './workspaceSwitch';
 
 function publicAuthName(displayName?: string | null) {
@@ -64,7 +64,7 @@ interface AuthContextType {
   setWorkspace: (ws: Workspace | null, options?: { reload?: boolean }) => void;
   loading: boolean;
   workspaceLoading: boolean;
-  workspaceError: string;
+  workspaceError: WorkspaceRecoveryReason | null;
   authError: string;
   signIn: (method?: 'popup' | 'redirect') => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -82,7 +82,7 @@ const AuthContext = createContext<AuthContextType>({
   setWorkspace: () => {},
   loading: true,
   workspaceLoading: false,
-  workspaceError: '',
+  workspaceError: null,
   authError: '',
   signIn: async () => {},
   signInWithEmail: async () => {},
@@ -115,11 +115,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
-  const [workspaceError, setWorkspaceError] = useState('');
+  const [workspaceError, setWorkspaceError] = useState<WorkspaceRecoveryReason | null>(null);
   const [authError, setAuthError] = useState('');
 
   const loadWorkspaces = async (u: User) => {
-    setWorkspaceError('');
+    setWorkspaceError(null);
     try {
       const wsMap = new Map<string, Workspace>();
       const memberWorkspaceIds = new Set<string>();
@@ -148,7 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setWorkspaceState(active);
         localStorage.setItem('activeWorkspaceId', active.id);
         localStorage.setItem('activeWorkspaceName', active.name || 'Workspace');
-        setWorkspaceError('');
+        setWorkspaceError(null);
         return true;
       };
 
@@ -490,7 +490,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         setWorkspaceState(null);
         setWorkspaces([]);
-        setWorkspaceError("You have a workspace invitation. Open the invite link from your email (or ask an admin to resend it), then sign in with that exact email.");
+        setWorkspaceError("invite");
         return;
       }
       if (!coreLookupsConfirmed) {
@@ -503,7 +503,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (requestStatus !== 'approved') {
           setWorkspaceState(null);
           setWorkspaces([]);
-          setWorkspaceError("Your Certo Work access request is waiting for workspace approval.");
+          setWorkspaceError("approval");
           return;
         }
       }
@@ -540,7 +540,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem('activeWorkspaceName', created.name);
     } catch (e) {
       console.error("Failed in loadWorkspaces master routine:", e instanceof Error ? e.message : e);
-      setWorkspaceError(workspaceLoadErrorMessage(e));
+      setWorkspaceError(workspaceRecoveryReason(e));
     }
   };
 
@@ -565,7 +565,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         setWorkspaceState(null);
         setWorkspaces([]);
-        setWorkspaceError('');
+        setWorkspaceError(null);
         setLoading(false);
       }
     });

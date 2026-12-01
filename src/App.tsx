@@ -16,11 +16,9 @@ import { GuestPortal } from "./features/collab/GuestPortal";
 import { MobileKitPreview } from "./mobile/MobileKitPreview";
 import { DesktopKitPreview } from "./desktop/ui/DesktopKitPreview";
 import { applyCertoTextSize, getStoredCertoTextSize } from "./lib/textSize";
-import {
-  CERTO_FIREBASE_PROJECT_ID,
-  firestoreUsageConsoleUrl,
-  isFirestoreQuotaMessage,
-} from "./lib/workspaceLoadError";
+import { firestoreUsageConsoleUrl, workspaceRecoveryMessage } from "./lib/workspaceLoadError";
+import { useLocale } from "./lib/useLocale";
+import { localize } from "./lib/localize";
 
 const PortalApp = lazy(() =>
   import("./portal/PortalApp").then((m) => ({ default: m.PortalApp })),
@@ -351,48 +349,49 @@ function SignIn() {
 function WorkspaceRecovery() {
   const { reloadWorkspaces, logOut, workspaceError, workspaceLoading } = useAuth();
   const [retrying, setRetrying] = useState(false);
-  const quotaOutage = isFirestoreQuotaMessage(workspaceError || "");
+  const locale = useLocale();
+  const tr = (en: string, es: string) => localize(locale, en, es);
+  const connecting = retrying || workspaceLoading;
 
   return (
     <main className="do-recovery" data-testid="workspace-recovery">
       <span className="do-logo">
         <CertoMark size={18} />
       </span>
-      <h1>{workspaceLoading ? "Opening your workspace…" : "We couldn’t open your workspace."}</h1>
-      <p>{workspaceError || "This should only take a few seconds. You can retry without losing any data."}</p>
-      {quotaOutage && !workspaceLoading ? (
+      <h1>{connecting ? tr("Opening your workspace…", "Abriendo tu espacio…") : tr("We couldn’t open your workspace", "No pudimos abrir tu espacio")}</h1>
+      <p role="status">{connecting
+        ? tr("Checking your access and workspace data.", "Estamos comprobando tu acceso y los datos del espacio.")
+        : workspaceRecoveryMessage(workspaceError ?? "unknown", locale)}</p>
+      {workspaceError === "usage" && !connecting ? (
         <div className="do-recovery-admin" data-testid="workspace-recovery-quota">
-          <strong>Admin checklist (Firebase)</strong>
-          <ol>
-            <li>Open Firestore usage for project <code>{CERTO_FIREBASE_PROJECT_ID}</code>.</li>
-            <li>Confirm whether the Spark free daily quota is exhausted, or Blaze billing is disabled / over budget.</li>
-            <li>Enable or fix billing, or wait until the daily quota resets (midnight Pacific on Spark).</li>
-            <li>Come back here and press Try again — no data was deleted by this screen.</li>
-          </ol>
+          <strong>{tr("For administrators", "Para administradores")}</strong>
           <a
             className="do-recovery-link"
             href={firestoreUsageConsoleUrl()}
             rel="noreferrer"
             target="_blank"
           >
-            Open Firebase usage
+            {tr("Check Firebase usage", "Consultar el uso de Firebase")}
           </a>
         </div>
       ) : null}
       <div className="do-recovery-actions">
         <button
-          disabled={retrying || workspaceLoading}
+          disabled={connecting}
           onClick={async () => {
             setRetrying(true);
-            await reloadWorkspaces();
-            setRetrying(false);
+            try {
+              await reloadWorkspaces();
+            } finally {
+              setRetrying(false);
+            }
           }}
           type="button"
         >
-          {retrying || workspaceLoading ? <Loader2 className="spin" size={15} /> : <RefreshCw size={15} />}
-          {workspaceLoading ? "Connecting" : "Try again"}
+          {connecting ? <Loader2 className="spin" size={15} /> : <RefreshCw size={15} />}
+          {connecting ? tr("Connecting…", "Conectando…") : tr("Try again", "Volver a intentar")}
         </button>
-        <button onClick={logOut} type="button">Sign out</button>
+        <button onClick={logOut} type="button">{tr("Sign out", "Cerrar sesión")}</button>
       </div>
     </main>
   );

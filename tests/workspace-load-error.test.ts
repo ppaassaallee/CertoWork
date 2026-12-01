@@ -5,22 +5,32 @@ import { resolve } from "node:path";
 import {
   firestoreUsageConsoleUrl,
   isFirestoreQuotaError,
-  isFirestoreQuotaMessage,
-  workspaceLoadErrorMessage,
+  workspaceRecoveryMessage,
+  workspaceRecoveryReason,
 } from "../src/lib/workspaceLoadError";
 
 test("quota failures are identified and explained without blaming the user", () => {
   const error = { code: "resource-exhausted", message: "Quota exceeded." };
   assert.equal(isFirestoreQuotaError(error), true);
-  assert.match(workspaceLoadErrorMessage(error), /data service has reached its usage limit/);
-  assert.match(workspaceLoadErrorMessage(error), /not the problem/);
-  assert.equal(isFirestoreQuotaMessage(workspaceLoadErrorMessage(error)), true);
+  assert.match(workspaceRecoveryMessage(workspaceRecoveryReason(error), "en"), /reached a usage limit/);
+});
+
+test("recovery distinguishes failures from invitation and approval and uses the chosen language", () => {
+  assert.equal(workspaceRecoveryReason({ code: "firestore/resource-exhausted" }), "usage");
+  assert.equal(workspaceRecoveryReason(new Error("Missing or insufficient permissions")), "membership");
+  assert.equal(workspaceRecoveryReason({ code: "firestore/unavailable" }), "temporary");
+  assert.equal(workspaceRecoveryReason(new Error("offline")), "temporary");
+  assert.equal(workspaceRecoveryReason(null), "unknown");
+  assert.match(workspaceRecoveryMessage("usage", "es"), /límite de uso/);
+  assert.match(workspaceRecoveryMessage("membership", "es"), /membresía/);
+  assert.match(workspaceRecoveryMessage("temporary", "es"), /no eliminó tus registros/);
+  assert.match(workspaceRecoveryMessage("invite", "es"), /misma dirección/);
+  assert.match(workspaceRecoveryMessage("approval", "en"), /awaiting approval/);
 });
 
 test("other workspace failures keep an appropriate recovery message", () => {
-  assert.match(workspaceLoadErrorMessage({ code: "permission-denied" }), /membership/);
-  assert.match(workspaceLoadErrorMessage(new Error("offline")), /connection/);
-  assert.match(workspaceLoadErrorMessage(new Error("Workspace owner lookup timed out")), /couldn't confirm your workspace data/);
+  assert.match(workspaceRecoveryMessage(workspaceRecoveryReason({ code: "permission-denied" }), "en"), /membership/);
+  assert.equal(workspaceRecoveryReason(new Error("Workspace owner lookup timed out")), "temporary");
 });
 
 test("workspace boot resumes the last workspace without waiting on collection scans", () => {
