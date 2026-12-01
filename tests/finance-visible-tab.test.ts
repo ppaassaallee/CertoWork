@@ -34,7 +34,7 @@ test("/finance and /costs open portfolio (Costs sheet), not invoices", () => {
 
 test("shell surfaces privilege-gated Costs entry points", () => {
   const shell = readFileSync(resolve(root, "src/components/DelivereeWorkspace.tsx"), "utf8");
-  assert.match(shell, /data-testid="nav-costs"/);
+  assert.match(shell, /canViewFinance && <WorkspaceNavLink[^\n]*id="costs"/);
   assert.match(shell, /canViewFinance/);
   assert.match(shell, /\/projects\?view=economics/);
   assert.match(shell, /onPortfolioViewChange/);

@@ -4,15 +4,18 @@ export function MHeader({
   title,
   subtitle,
   actions,
+  leading,
   onSubtitleClick,
 }: {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  leading?: ReactNode;
   onSubtitleClick?: () => void;
 }) {
   return (
     <header className="m-header">
+      {leading}
       <div className="m-header-text">
         <h1>{title}</h1>
         {subtitle ? (

@@ -221,7 +221,7 @@ test("My Work passes a filtered task list instead of the whole workspace", () =>
   assert.match(workspace, /filterMyWorkTasks/);
   assert.match(workspace, /tasks=\{myWorkTasks\}/);
   assert.match(workspace, /MyWorkTodayPanel/);
-  assert.match(workspace, /data-testid="my-work-today-tab"/);
+  assert.match(workspace, /testId: "my-work-today-tab"/);
   assert.match(workspace, /withCreatorAssignee/);
   assert.doesNotMatch(workspace, /needsCreatorAssigneeRestore/);
   assert.match(helpers, /My Work is a view\. It never deletes records\./);

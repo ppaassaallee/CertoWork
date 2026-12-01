@@ -18,7 +18,7 @@ test("My Work Today ships a day schedule beside the 2+8 plan", () => {
   assert.match(schedule, /my-work-open-week/);
   assert.match(schedule, /useCalendarEvents/);
   assert.match(shell, /onOpenWeek=\{\(\) => navigate\("\/my-work\/week"\)\}/);
-  assert.match(shell, /CalendarDays size=\{13\}/);
+  assert.match(shell, /to: "\/my-work\/week", testId: "my-work-week-tab"/);
   assert.match(css, /\.do-today-layout/);
   assert.match(css, /\.do-today-schedule/);
 });

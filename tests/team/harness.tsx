@@ -8,6 +8,7 @@ import {
 } from "../../src/features/team/model";
 import { type teamStore } from "../../src/lib/team/storage";
 import { setLocale } from "../../src/lib/localeStore";
+import "../../src/index.css";
 const weeks = new Map<string, Plan>();
 const responsibilities = new Map<string, Raci>();
 const repository: ReturnType<typeof teamStore> = {

@@ -261,8 +261,11 @@ export function ProjectPageHeader({
 }: ProjectPageHeaderProps) {
   const locale = useLocale();
   const [descExpanded, setDescExpanded] = useState(false);
+  const [descTruncated, setDescTruncated] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const briefRef = useRef<HTMLDivElement>(null);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
+  const desc = String(description || "").trim();
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
   useEffect(() => {
     if (!moreOpen) {
@@ -289,6 +292,15 @@ export function ProjectPageHeader({
     setDescExpanded(false);
   }, [project.id]);
   useEffect(() => {
+    const paragraph = descriptionRef.current;
+    if (!paragraph) return;
+    const measure = () => setDescTruncated(paragraph.scrollHeight > paragraph.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(paragraph);
+    return () => observer.disconnect();
+  }, [desc]);
+  useEffect(() => {
     if (!descExpanded) return undefined;
     const dismiss = (event: PointerEvent) => {
       if (!briefRef.current?.contains(event.target as Node)) setDescExpanded(false);
@@ -305,7 +317,6 @@ export function ProjectPageHeader({
   }, [descExpanded]);
   const initial = projectDisplayName(project).charAt(0).toUpperCase() || "P";
   const key = projectKeyBadge(project);
-  const desc = String(description || "").trim();
 
   return (
     <header className="do-project-page-header" data-testid="project-page-header">
@@ -320,8 +331,8 @@ export function ProjectPageHeader({
           </div>
           {desc ? (
             <div className="do-project-page-description" ref={briefRef}>
-              <p className="do-project-page-desc">{desc}</p>
-              <button
+              <p className="do-project-page-desc" ref={descriptionRef}>{desc}</p>
+              {(descTruncated || descExpanded) && <button
                 aria-controls="project-brief-panel"
                 aria-expanded={descExpanded}
                 className="do-project-desc-more"
@@ -329,7 +340,7 @@ export function ProjectPageHeader({
                 type="button"
               >
                 {descExpanded ? t("project.closeBrief") : t("project.readBrief")}
-              </button>
+              </button>}
               {descExpanded ? (
                 <div className="do-project-brief-panel" id="project-brief-panel" role="dialog" aria-label={t("project.brief")}>
                   <div className="do-project-brief-panel-heading">

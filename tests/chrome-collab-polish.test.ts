@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-test("header shows breadcrumbs and keeps a single filled primary CTA", () => {
+test("header shows breadcrumbs without competing with the page's primary action", () => {
   const workspace = readFileSync(
     resolve("src/components/DelivereeWorkspace.tsx"),
     "utf8",
@@ -16,8 +16,9 @@ test("header shows breadcrumbs and keeps a single filled primary CTA", () => {
   assert.match(header, /do-breadcrumb-path/);
   assert.match(header, /AppBreadcrumbs/);
   assert.match(header, /header-odysseus/);
-  assert.match(header, /cw-btn-primary/);
-  assert.match(header, /command palette|Command palette/i);
+  assert.match(header, /cw-btn-secondary/);
+  assert.doesNotMatch(header, /cw-btn-primary/);
+  assert.match(header, /setCommandPaletteOpen\(true\)/);
 
   // Odysseus is ghost/outline — not a filled accent pill competing with Create.
   assert.match(css, /\.do-ody-btn \{[\s\S]*background:\s*transparent/);

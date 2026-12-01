@@ -37,12 +37,18 @@ test("default and Clear all hide deleted; acknowledged soft deletion stays remov
 });
 test("saved Deleted view is explicit and Default exits trash", async ({ page }) => {
   const list = page.getByTestId("projects-asana-list");
-  await page.getByRole("tab", { name: "Deleted projects", exact: true }).click();
+  const deletedView = page.getByRole("button", { name: "Deleted projects", exact: true });
+  const defaultView = page.getByRole("button", { name: "Default", exact: true });
+  await deletedView.click();
+  await expect(deletedView).toHaveAttribute("aria-pressed", "true");
+  await expect(defaultView).toHaveAttribute("aria-pressed", "false");
   await expect(list).toContainText("Deleted project");
   await expect(list).toContainText("Tombstone project");
   await expect(list.getByTestId("projects-asana-row").filter({ hasText: "Tombstone project" })).toContainText("Deleted");
   await expect(list).not.toContainText("Live project");
-  await page.getByRole("tab", { name: "Default", exact: true }).click();
+  await defaultView.click();
+  await expect(defaultView).toHaveAttribute("aria-pressed", "true");
+  await expect(deletedView).toHaveAttribute("aria-pressed", "false");
   await expect(list).toContainText("Live project");
   await expect(list).not.toContainText("Deleted project");
 });

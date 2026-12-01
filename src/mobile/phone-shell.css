@@ -21,7 +21,7 @@
 .do-shell.is-phone-shell {
   --tabbar-h: 49px;
 }
-.do-shell.is-phone-shell .do-sidebar,
+.do-shell.is-phone-shell .do-sidebar:not(.is-open),
 .do-shell.is-phone-shell .do-sidebar-backdrop,
 .do-shell.is-phone-shell .do-header .do-menu-button,
 .do-shell.is-phone-shell .do-header .do-breadcrumb,

@@ -4,11 +4,13 @@ import { localize } from "../../lib/localize";
 import { useTeamPlanning, type PlanningProps } from "./useTeamPlanning";
 import { PlanningOverview } from "./PlanningOverview";
 import { PlanningDrawer } from "./PlanningDrawer";
+import { WorkspaceViewNav } from "../../components/ui/WorkspacePage";
 import "./team.css";
 const Timesheets = lazy(() => import("../time/TimeWorkspace"));
 type Props = PlanningProps & {
   tab: "time" | "planning";
   onTab: Dispatch<"time" | "planning">;
+  routeNavigation?: boolean;
 };
 export default function TeamWork(props: Props) {
   const locale = useLocale();
@@ -18,25 +20,15 @@ export default function TeamWork(props: Props) {
       className="cw-team-work"
       aria-label={tr("Team Work", "Trabajo en equipo")}
     >
-      <nav
+      <WorkspaceViewNav
+        active={props.tab}
         className="tw-tabs"
-        aria-label={tr("Team Work views", "Vistas de trabajo en equipo")}
-      >
-        <button
-          type="button"
-          aria-current={props.tab === "time" ? "page" : undefined}
-          onClick={() => props.onTab("time")}
-        >
-          {tr("Timesheets", "Hojas de horas")}
-        </button>
-        <button
-          type="button"
-          aria-current={props.tab === "planning" ? "page" : undefined}
-          onClick={() => props.onTab("planning")}
-        >
-          {tr("Team planning", "Planificación del equipo")}
-        </button>
-      </nav>
+        items={[
+          { id: "time", label: tr("Timesheets", "Hojas de horas"), ...(props.routeNavigation ? { to: "/team-work" } : { onSelect: () => props.onTab("time") }) },
+          { id: "planning", label: tr("Team planning", "Planificación del equipo"), ...(props.routeNavigation ? { to: "/team-work/planning" } : { onSelect: () => props.onTab("planning") }) },
+        ]}
+        label={tr("Team Work views", "Vistas de trabajo en equipo")}
+      />
       {props.tab === "time" ? (
         <Suspense
           fallback={

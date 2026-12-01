@@ -18,8 +18,8 @@ test("operator navigation stays outside the header and project team reuses loade
   const operator = source("../src/components/RequestsCenter.tsx");
   const styles = source("../src/index.css");
   const team = source("../src/features/clientPortal/ClientPortalTab.tsx");
-  assert.match(operator, /<\/header>\s*<nav className="do-requests-tabs"/);
-  assert.match(styles, /\.do-requests > \.do-requests-tabs \{ display: flex;/);
+  assert.match(operator, /<WorkspacePageHeader[\s\S]*?\/>\s*<WorkspaceViewNav/);
+  assert.match(styles, /\.do-requests > \.cw-section-nav/);
   assert.match(team, /tickets = \[\]/);
   assert.match(team, /onOpenRequest\?\.\(ticket\.id\)/);
   assert.match(source("../src/components/ProjectSurfaces.tsx"), /tickets=\{tasks\}/);

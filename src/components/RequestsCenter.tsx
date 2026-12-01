@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,7 +14,10 @@ import {
 } from "./ui/Icon";
 import { RoutineLaunchButton } from "./routines/RoutineHost";
 import { NativeSelect } from "./ui/NativeSelect";
-import { getLocale, isSpanish, setLocale } from "../lib/i18n";
+import { isSpanish } from "../lib/i18n";
+import { useLocale } from "../lib/useLocale";
+import { Button } from "./ui/Button";
+import { WorkspacePageHeader, WorkspaceViewNav } from "./ui/WorkspacePage";
 import {
   TICKET_STATUSES,
   WAITING_REASONS,
@@ -90,7 +94,7 @@ export function RequestsCenter({
   const [draftProjectId, setDraftProjectId] = useState("");
   const [relatedKind, setRelatedKind] = useState<"epic" | "feature" | "pbi" | "bug" | "task" | "issue">("pbi");
   const [relatedParentId, setRelatedParentId] = useState("");
-  const [locale, setRequestLocale] = useState<"en" | "es">(isSpanish(getLocale()) ? "es" : "en");
+  const locale = useLocale();
   const tr = (en: string, es: string) => isSpanish(locale) ? es : en;
   const requestKindText = (kind: string) => ({
     request: tr("Request", "Solicitud"), incident: tr("Incident", "Incidente"), feedback: tr("Feedback", "Comentario"),
@@ -105,9 +109,11 @@ export function RequestsCenter({
     "Waiting for approval": "Esperando aprobación",
     "Waiting for information": "Esperando información",
   } as Record<string, string>)[reason] || reason : reason;
-  const [reply, setReply] = useState("");
-  const [replyMode, setReplyMode] = useState<"public" | "internal">("public");
+  const [replies, setReplies] = useState<Record<string, Partial<Record<"public" | "internal", string>>>>({});
+  const [replyModes, setReplyModes] = useState<Record<string, "public" | "internal">>({});
   const [busy, setBusy] = useState(false);
+  const [createError, setCreateError] = useState(false);
+  const [replyErrors, setReplyErrors] = useState<Record<string, boolean>>({});
 
   const filtered = useMemo(() => {
     return tickets.filter((item) => {
@@ -124,11 +130,19 @@ export function RequestsCenter({
   }, [section, tickets, viewerId]);
 
   const selected = filtered.find((item) => item.id === selectedId) || tickets.find((item) => item.id === selectedId) || null;
+  const replyTicketId = String(selected?.id || "");
+  const replyMode = replyModes[replyTicketId] ?? "public";
+  const replyKey = `${replyTicketId}:${replyMode}`;
+  const reply = replies[replyTicketId]?.[replyMode] ?? "";
+  const setReply = (body: string) =>
+    setReplies((drafts) => ({ ...drafts, [replyTicketId]: { ...drafts[replyTicketId], [replyMode]: body } }));
+  const setReplyMode = (mode: "public" | "internal") => setReplyModes((modes) => ({ ...modes, [replyTicketId]: mode }));
   const selectedMessages = messages.filter((message) => message.workItemId === selected?.id);
 
   const create = async () => {
     const title = draftTitle.trim();
     if (!title) return;
+    setCreateError(false);
     setBusy(true);
     try {
       await onCreateTicket({
@@ -143,6 +157,8 @@ export function RequestsCenter({
       setDraftRequester("");
       setDraftProjectId("");
       onChangeSection("inbox");
+    } catch {
+      setCreateError(true);
     } finally {
       setBusy(false);
     }
@@ -150,10 +166,15 @@ export function RequestsCenter({
 
   const send = async () => {
     if (!selected?.id || !reply.trim()) return;
+    setReplyErrors((errors) => ({ ...errors, [replyKey]: false }));
     setBusy(true);
     try {
       await onSendMessage(selected.id, reply.trim(), replyMode);
-      setReply("");
+      setReplies((drafts) => drafts[replyTicketId]?.[replyMode] === reply
+        ? { ...drafts, [replyTicketId]: { ...drafts[replyTicketId], [replyMode]: "" } }
+        : drafts);
+    } catch {
+      setReplyErrors((errors) => ({ ...errors, [replyKey]: true }));
     } finally {
       setBusy(false);
     }
@@ -161,43 +182,33 @@ export function RequestsCenter({
 
   return (
     <div className="do-requests" data-testid="requests-center">
-      <header className="do-requests-head">
-        <div>
-          <small className="do-requests-eyebrow">{tr("SERVICE DESK", "MESA DE AYUDA")}</small>
-          <h1>{tr("Requests", "Solicitudes")}</h1>
-          <span>{tr("Capture, triage and follow up on client work.", "Captura, clasifica y da seguimiento al trabajo del cliente.")}</span>
-        </div>
-        <div className="do-requests-head-actions"><div className="do-requests-language" aria-label={tr("Language", "Idioma")}>
-          {(["en", "es"] as const).map((next) => <button aria-pressed={locale === next} key={next} onClick={() => { setLocale(next); setRequestLocale(next); }} type="button">{next.toUpperCase()}</button>)}
-        </div><button className="do-button do-button-dark" onClick={() => onChangeSection("new")} type="button"><Plus size={15} /> {tr("New request", "Nueva solicitud")}</button></div>
-      </header>
-        <nav className="do-requests-tabs" role="tablist" aria-label="Request views">
-          {([
-            ["inbox", tr("Inbox", "Bandeja")],
-            ["mine", tr("Mine", "Mías")],
-            ["waiting", tr("Waiting", "En espera")],
-            ["resolved", tr("Resolved", "Resueltas")],
-            ["reports", tr("Earlier reports", "Reportes anteriores")],
-          ] as const).map(([id, label]) => (
-            <button
-              aria-selected={section === id}
-              className={section === id ? "is-active" : ""}
-              data-testid={`requests-tab-${id}`}
-              key={id}
-              onClick={() => onChangeSection(id)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+      <WorkspacePageHeader
+        actions={section !== "new" && (
+          <Button asChild size="sm" variant="primary">
+            <Link to="/requests/new"><Plus aria-hidden size={15} /> {tr("New request", "Nueva solicitud")}</Link>
+          </Button>
+        )}
+        description={tr("Triage and follow up on requests from clients and teammates.", "Clasifica y da seguimiento a las solicitudes de clientes y del equipo.")}
+        title={tr("Requests", "Solicitudes")}
+      />
+      <WorkspaceViewNav
+        active={section}
+        items={[
+          { id: "inbox", label: tr("Inbox", "Bandeja"), to: "/requests", testId: "requests-tab-inbox" },
+          { id: "mine", label: tr("Mine", "Mías"), to: "/requests/mine", testId: "requests-tab-mine" },
+          { id: "waiting", label: tr("Waiting", "En espera"), to: "/requests/waiting", testId: "requests-tab-waiting" },
+          { id: "resolved", label: tr("Resolved", "Resueltas"), to: "/requests/resolved", testId: "requests-tab-resolved" },
+          { id: "reports", label: tr("Bugs and ideas", "Errores e ideas"), to: "/requests/reports", testId: "requests-tab-reports" },
+          ...(section === "new" ? [{ id: "new", label: tr("New request", "Nueva solicitud"), to: "/requests/new" }] : []),
+        ]}
+        label={tr("Request views", "Vistas de solicitudes")}
+      />
 
       {section === "reports" ? reportsView : section === "new" ? (
         <section className="do-requests-create" data-testid="requests-create">
           <label>
             {tr("Short title", "Título breve")}
             <input
-              aria-label="Ticket title"
               onChange={(event) => setDraftTitle(event.target.value)}
               placeholder={tr("What needs help?", "¿En qué podemos ayudarte?")}
               value={draftTitle}
@@ -206,7 +217,6 @@ export function RequestsCenter({
           <label>
             {tr("Requester email", "Correo del solicitante")}
             <input
-              aria-label="Requester email"
               onChange={(event) => setDraftRequester(event.target.value)}
               placeholder="optional@company.com"
               value={draftRequester}
@@ -215,7 +225,6 @@ export function RequestsCenter({
           <label>
             {tr("What happened?", "¿Qué sucedió?")}
             <textarea
-              aria-label="Ticket description"
               onChange={(event) => setDraftBody(event.target.value)}
               placeholder={tr("Details to help the team take action.", "Detalles para que el equipo pueda actuar.")}
               rows={5}
@@ -229,17 +238,19 @@ export function RequestsCenter({
               {projects.map((project) => <option key={project.id} value={project.id}>{String(project.title || project.name || project.id)}</option>)}
             </NativeSelect>
           </label>
-          <button className="do-button do-button-dark" disabled={busy || !draftTitle.trim()} onClick={() => void create()} type="button">
-            <Plus size={14} /> {tr("Create ticket", "Crear ticket")}
-          </button>
+          <Button variant="primary" disabled={busy || !draftTitle.trim()} onClick={() => void create()}>
+            <Plus aria-hidden size={14} /> {tr("Create request", "Crear solicitud")}
+          </Button>
+          {createError && <p role="alert">{tr("Could not confirm creation. Check the request list before trying again. Your draft is still here.", "No se pudo confirmar la creación. Revisa la bandeja antes de reintentar. Tu borrador sigue aquí.")}</p>}
         </section>
       ) : (
-        <div className={`do-requests-layout ${filtered.length === 0 ? "is-empty" : ""}`}>
+        <div className={`do-requests-layout ${filtered.length === 0 && !selected ? "is-empty" : ""}`}>
           <div className="do-requests-list" data-testid="requests-list">
             {filtered.map((item) => {
               const status = ticketStatusOf(item);
               return (
                 <button
+                  aria-pressed={selected?.id === item.id}
                   className={`do-requests-row ${selected?.id === item.id ? "is-selected" : ""}`}
                   key={item.id}
                   onClick={() => onSelect(item.id)}
@@ -263,7 +274,7 @@ export function RequestsCenter({
             ) : null}
           </div>
 
-          {filtered.length > 0 && <div className="do-requests-detail" data-testid="requests-detail">
+          {(selected || filtered.length > 0) && <div className="do-requests-detail" data-testid="requests-detail">
             {!selected ? (
               <div className="do-requests-empty">
                 <MessageSquare size={22} />
@@ -441,9 +452,9 @@ export function RequestsCenter({
                     {selectedMessages.length === 0 ? <em>{tr("No conversation yet.", "Aún no hay conversación.")}</em> : null}
                   </div>
                   <div className="do-requests-composer">
-                    <div className="do-requests-composer-modes" role="tablist" aria-label="Reply mode">
+                    <div className="do-requests-composer-modes" role="group" aria-label={tr("Reply visibility", "Visibilidad de la respuesta")}>
                       <button
-                        aria-selected={replyMode === "public"}
+                        aria-pressed={replyMode === "public"}
                         className={replyMode === "public" ? "is-active" : ""}
                         data-testid="requests-reply-public"
                         onClick={() => setReplyMode("public")}
@@ -452,7 +463,7 @@ export function RequestsCenter({
                         {tr("Reply to requester", "Responder al solicitante")}
                       </button>
                       <button
-                        aria-selected={replyMode === "internal"}
+                        aria-pressed={replyMode === "internal"}
                         className={replyMode === "internal" ? "is-active is-internal" : "is-internal"}
                         data-testid="requests-reply-internal"
                         onClick={() => setReplyMode("internal")}
@@ -462,7 +473,7 @@ export function RequestsCenter({
                       </button>
                     </div>
                     <textarea
-                      aria-label={replyMode === "public" ? "Public reply" : "Internal note"}
+                      aria-label={replyMode === "public" ? tr("Public reply", "Respuesta pública") : tr("Internal note", "Nota interna")}
                       onChange={(event) => setReply(event.target.value)}
                       placeholder={replyMode === "public" ? tr("Visible to the requester…", "Visible para el solicitante…") : tr("Only visible to your team…", "Solo visible para tu equipo…")}
                       rows={3}
@@ -471,6 +482,7 @@ export function RequestsCenter({
                     <button className="do-button do-button-dark" disabled={busy || !reply.trim()} onClick={() => void send()} type="button">
                       <Send size={13} /> {replyMode === "public" ? tr("Send reply", "Enviar respuesta") : tr("Save note", "Guardar nota")}
                     </button>
+                    {replyErrors[replyKey] && <p role="alert">{tr("Could not confirm this message. Check the conversation before trying again. Your draft is still here.", "No se pudo confirmar el mensaje. Revisa la conversación antes de reintentar. Tu borrador sigue aquí.")}</p>}
                   </div>
                 </section>
 

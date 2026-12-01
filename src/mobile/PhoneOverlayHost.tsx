@@ -43,6 +43,8 @@ export function PhoneOverlayHost({
   dailyPlanSlot,
   tables,
   onNavigate,
+  navigationOpen,
+  onOpenNavigation,
   onOpenOdysseus,
   onOpenItem,
   onOpenProject,
@@ -97,6 +99,8 @@ export function PhoneOverlayHost({
   myWorkList: () => ReactNode;
   dailyPlanSlot?: ReactNode;
   onNavigate: (to: string) => void;
+  navigationOpen?: boolean;
+  onOpenNavigation?: () => void;
   onOpenOdysseus: (prompt?: string) => void;
   onOpenItem: (id: string) => void;
   onOpenProject: (id: string) => void;
@@ -222,6 +226,8 @@ export function PhoneOverlayHost({
           inboxBadge={inboxBadge}
           onMarkAllRead={() => onNotice?.("Marked read")}
           onNavigate={onNavigate}
+          navigationOpen={navigationOpen}
+          onOpenNavigation={onOpenNavigation}
           onOpenCreate={() => setCreateOpen(true)}
           onOpenMore={() => setOdyOpen(true)}
           onOpenOdysseus={() => setOdyOpen(true)}

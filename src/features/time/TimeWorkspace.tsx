@@ -11,6 +11,7 @@ import {
   X,
 } from "../../components/ui/Icon";
 import { NativeSelect } from "../../components/ui/NativeSelect";
+import { WorkspacePageHeader } from "../../components/ui/WorkspacePage";
 import { localize } from "../../lib/localize";
 import { useLocale } from "../../lib/useLocale";
 import {
@@ -270,18 +271,10 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
   const pasted = parsePastedTime(pasteText);
   return (
     <section className="cw-time" aria-label={tr("Timesheets", "Hojas de horas")}>
-      <header className="cw-time-heading">
-        <div>
-          <span className="cw-time-eyebrow">
-            {tr("A clear picture of your work", "Una visión clara de tu trabajo")}
-          </span>
-          <h1>{projectId ? tr("Project time", "Tiempo del proyecto") : tr("My time", "Mi tiempo")}</h1>
-          <p>
-            {tr("Track your work. Keep the details connected.", "Registra tu trabajo. Mantén los detalles conectados.")}
-          </p>
-        </div>
-        <Clock3 size={30} aria-hidden="true" />
-      </header>
+      <WorkspacePageHeader
+        description={tr("Record your hours. Only you can see your timesheets.", "Registra tus horas. Solo tú puedes ver tus hojas de horas.")}
+        title={projectId ? tr("Project time", "Tiempo del proyecto") : tr("My time", "Mi tiempo")}
+      />
       <p className="cw-time-guide">
         {tr("1. Choose your work", "1. Elige tu trabajo")}
         <span>→</span>
