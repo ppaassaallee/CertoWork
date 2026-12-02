@@ -11,6 +11,7 @@ import type { TimeTarget } from "../time/model";
 import { TimeSharing } from "./TimeSharing";
 import "./team.css";
 const Timesheets = lazy(() => import("../time/TimeWorkspace"));
+const WeeklyReporting = lazy(() => import("./WeeklyReporting"));
 type Props = PlanningProps & {
   tab: "time" | "planning";
   onTab: Dispatch<"time" | "planning">;
@@ -39,6 +40,11 @@ export default function TeamWork(props: Props) {
       />
       {props.tab === "time" ? (
         <>
+        {props.routeNavigation && <Suspense fallback={null}>
+          <WeeklyReporting key={props.workspaceId + ":" + props.userId + ":" + Boolean(props.reviewTeamTime)}
+            workspaceId={props.workspaceId} userId={props.userId} owner={Boolean(props.reviewTeamTime)}
+            people={props.people} projects={props.projects} items={props.items} workspaceName={props.workspaceName} />
+        </Suspense>}
         {props.routeNavigation && <TimeSharing key={String(props.reviewTeamTime)} workspaceId={props.workspaceId} userId={props.userId}
           owner={Boolean(props.reviewTeamTime)} people={props.people} authors={props.timeAuthors || props.people} projects={props.projects} />}
         <Suspense

@@ -994,7 +994,15 @@ service cloud.firestore {
     }
 
     // Personal timesheets are nested under a tenant and an authenticated author.
-    // Only the workspace owner may review other authors' saved hours, never timers.
+    // Owners and designated direct supervisors may review saved hours, never timers.
+    function reportingSupervisor(workspaceId, teamId) {
+      return isWorkspaceParticipant(workspaceId)
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/reporting_teams/$(teamId)).data.supervisorId == request.auth.uid;
+    }
+    function canReviewReportingTime(workspaceId, uid) {
+      let assignment = /databases/$(database)/documents/workspaces/$(workspaceId)/reporting_assignments/$(uid);
+      return isSignedIn() && exists(assignment) && reportingSupervisor(workspaceId, get(assignment).data.teamId);
+    }
     function ownTime(workspaceId, userId) {
       return isSignedIn() && request.auth.uid == userId && isWorkspaceParticipant(workspaceId);
     }
@@ -1023,7 +1031,7 @@ service cloud.firestore {
         && data.billable is bool;
     }
     match /workspaces/{workspaceId}/time_users/{userId}/sheets/{sheetId} {
-      allow read: if ownTime(workspaceId, userId) || isWorkspaceOwner(workspaceId);
+      allow read: if ownTime(workspaceId, userId) || isWorkspaceOwner(workspaceId) || canReviewReportingTime(workspaceId, userId);
       allow delete: if ownTime(workspaceId, userId);
       allow create, update: if ownTime(workspaceId, userId)
         && incoming().keys().hasOnly(['name', 'createdAt'])
@@ -1031,7 +1039,7 @@ service cloud.firestore {
         && incoming().createdAt is timestamp;
     }
     match /workspaces/{workspaceId}/time_users/{userId}/entries/{entryId} {
-      allow read: if ownTime(workspaceId, userId) || isWorkspaceOwner(workspaceId);
+      allow read: if ownTime(workspaceId, userId) || isWorkspaceOwner(workspaceId) || canReviewReportingTime(workspaceId, userId);
       allow delete: if ownTime(workspaceId, userId);
       allow create, update: if ownTime(workspaceId, userId)
         && incoming().keys().hasOnly(['workspaceId', 'userId', 'sheetId', 'projectId', 'itemId', 'description', 'date', 'minutes', 'billable', 'updatedAt'])
@@ -1053,6 +1061,53 @@ service cloud.firestore {
       return uid is string && (get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == uid
         || (exists(/databases/$(database)/documents/workspace_members/$(workspaceId + '_' + uid))
           && isJoinedMemberStatus(get(/databases/$(database)/documents/workspace_members/$(workspaceId + '_' + uid)).data.status)));
+    }
+    match /workspaces/{workspaceId}/reporting_teams/{teamId} {
+      allow read: if isWorkspaceOwner(workspaceId)
+        || (isWorkspaceParticipant(workspaceId) && resource.data.supervisorId == request.auth.uid);
+      allow create, update: if isWorkspaceOwner(workspaceId)
+        && incoming().keys().hasOnly(['name', 'supervisorId', 'updatedAt'])
+        && incoming().name is string && incoming().name.size() <= 100 && incoming().name.matches('.*\\S.*')
+        && joinedTimeRecipient(workspaceId, incoming().supervisorId)
+        && incoming().updatedAt == request.time;
+    }
+    match /workspaces/{workspaceId}/reporting_assignments/{uid} {
+      allow get: if ownTime(workspaceId, uid);
+      allow read: if isWorkspaceOwner(workspaceId) || reportingSupervisor(workspaceId, resource.data.teamId);
+      allow create, update: if isWorkspaceOwner(workspaceId)
+        && joinedTimeRecipient(workspaceId, uid)
+        && incoming().keys().hasOnly(['teamId', 'startMs', 'updatedAt'])
+        && incoming().teamId is string
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/reporting_teams/$(incoming().teamId))
+        && incoming().startMs is int && incoming().startMs >= 946684800000 && incoming().updatedAt == request.time;
+      allow delete: if isWorkspaceOwner(workspaceId);
+    }
+    function reportingDateKey(d) {
+      return string(d.year()) + (d.month() < 10 ? '-0' : '-') + string(d.month())
+        + (d.day() < 10 ? '-0' : '-') + string(d.day());
+    }
+    function reportingEvidenceDay(start, offset, date) {
+      let d = start + duration.value(offset, 'd');
+      return start.month() == d.month() && start.dayOfWeek() + offset <= 7 && date == reportingDateKey(d);
+    }
+    function reportingReceiptPeriod(start, date) {
+      let next = start.month() == 12 ? timestamp.date(start.year() + 1, 1, 1) : timestamp.date(start.year(), start.month() + 1, 1);
+      return (start.day() == 1 || start.dayOfWeek() == 1)
+        && request.time >= start + duration.value(6, 'h') && request.time < next + duration.value(6, 'h')
+        && (date == reportingDateKey(start) || reportingEvidenceDay(start, 1, date) || reportingEvidenceDay(start, 2, date)
+          || reportingEvidenceDay(start, 3, date) || reportingEvidenceDay(start, 4, date)
+          || reportingEvidenceDay(start, 5, date) || reportingEvidenceDay(start, 6, date));
+    }
+    match /workspaces/{workspaceId}/time_users/{uid}/weekly_receipts/{receiptId} {
+      allow read: if ownTime(workspaceId, uid) || isWorkspaceOwner(workspaceId) || canReviewReportingTime(workspaceId, uid);
+      allow create: if ownTime(workspaceId, uid)
+        && incoming().keys().hasOnly(['startMs', 'evidenceId', 'submittedAt'])
+        && incoming().startMs is int && incoming().startMs >= 946684800000 && incoming().startMs % 86400000 == 0
+        && receiptId == string(incoming().startMs) && incoming().submittedAt == request.time
+        && incoming().startMs >= get(/databases/$(database)/documents/workspaces/$(workspaceId)/reporting_assignments/$(uid)).data.startMs
+        && incoming().evidenceId is string && isValidId(incoming().evidenceId)
+        && reportingReceiptPeriod(timestamp.value(incoming().startMs),
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)/time_users/$(uid)/entries/$(incoming().evidenceId)).data.date);
     }
     function activePlanningPerson(workspaceId, uid) {
       return uid is string && (uid.matches('^external_[a-f0-9]{32}$')

@@ -14,7 +14,38 @@ import {
   type TimeSubmission,
 } from "../../src/lib/team/coordination";
 import { civilDate } from "../../src/features/time/model";
+import WeeklyReporting from "../../src/features/team/WeeklyReporting";
+import { type reportingStore, type ReportingAssignment, type ReportingTeam } from "../../src/lib/team/reportingStorage";
+import { reportingToday, reportingWeeks } from "../../src/features/team/reportingCalendar";
 import "../../src/index.css";
+const reportingTeams: ReportingTeam[] = [{ id: "r", name: "Engineering", supervisorId: "claire" }];
+const reportingPeople = [{ id: "ana", name: "Ana Martínez" }, { id: "ben", name: "Ben Torres" }, { id: "claire", name: "Claire Chen" }];
+const reportingAssignments = new Map<string, ReportingAssignment>();
+const reportingReceipts = new Map<string, { startMs: number; submittedAt: number }[]>();
+const first = reportingWeeks("2026-12")[0];
+reportingAssignments.set("ben", { id: "ben", teamId: "r", startMs: first.startMs });
+const reporting: ReturnType<typeof reportingStore> = {
+  async teams(owner, uid) { return reportingTeams.filter(team => owner || team.supervisorId === uid); },
+  async members(id) { return [...reportingAssignments.values()].filter(row => row.teamId === id); },
+  async assignment(uid) { return reportingAssignments.get(uid) ?? null; },
+  async saveTeam(id, name, supervisorId) {
+    const previous = reportingTeams.findIndex(team => team.id === id);
+    const row = { id: id || "fixture-new", name, supervisorId };
+    if (previous < 0) reportingTeams.push(row);
+    else reportingTeams[previous] = row;
+    return row.id;
+  },
+  async assign(uid, teamId, startMs) { reportingAssignments.set(uid, { id: uid, teamId, startMs }); },
+  async unassign(uid) { reportingAssignments.delete(uid); },
+  async receipts(uid, firstMs, lastMs) { return (reportingReceipts.get(uid) ?? []).filter(row => row.startMs >= firstMs && row.startMs <= lastMs); },
+  async submit(uid, week) { reportingReceipts.set(uid, [...(reportingReceipts.get(uid) ?? []), { startMs: week.startMs, submittedAt: Date.now() }]); },
+  async hours(uid, from, to) {
+    return reportingToday() >= from && reportingToday() <= to ? [{
+      id: "weekly-entry", workspaceId: "test", userId: uid, sheetId: "default", projectId: "", itemId: "",
+      date: reportingToday(), description: "=Sample billable task", minutes: 90, billable: true,
+    }] : [];
+  },
+};
 const weeks = new Map<string, Plan>();
 const responsibilities = new Map<string, Raci>();
 const repository: ReturnType<typeof teamStore> = {
@@ -75,7 +106,11 @@ function App() {
         <button onClick={() => setLocale("en")}>English</button>
         <button onClick={() => setLocale("es")}>Español</button>
       </nav>
-      {location.search.includes("sharing") ? (
+      {location.search.includes("weekly") ? (
+        <WeeklyReporting workspaceId="test" userId={location.search.includes("member") ? "ben" : location.search.includes("supervisor") ? "claire" : "ana"}
+          owner={!location.search.includes("member") && !location.search.includes("supervisor")} people={reportingPeople}
+          projects={[]} items={[]} repository={reporting} />
+      ) : location.search.includes("sharing") ? (
         <TimeSharing
           workspaceId="test"
           userId="ana"

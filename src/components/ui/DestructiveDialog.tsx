@@ -19,6 +19,8 @@ export type DestructiveDialogProps = {
   defaultOptionId?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  closeLabel?: string;
+  busyLabel?: string;
   busy?: boolean;
   icon?: ReactNode;
   onCancel: () => void;
@@ -39,6 +41,8 @@ export function DestructiveDialog({
   defaultOptionId,
   confirmLabel,
   cancelLabel = "Cancel",
+  closeLabel = "Close",
+  busyLabel = "Working…",
   busy = false,
   icon,
   onCancel,
@@ -79,7 +83,7 @@ export function DestructiveDialog({
       role="dialog"
     >
       <button
-        aria-label="Close"
+        aria-label={closeLabel}
         className="cw-destructive-scrim"
         disabled={busy}
         onClick={onCancel}
@@ -87,7 +91,7 @@ export function DestructiveDialog({
       />
       <div className="cw-destructive-panel">
         <button
-          aria-label="Close"
+          aria-label={closeLabel}
           className="cw-destructive-close"
           disabled={busy}
           onClick={onCancel}
@@ -148,7 +152,7 @@ export function DestructiveDialog({
             type="button"
             variant="destructive"
           >
-            {busy ? "Working…" : label}
+            {busy ? busyLabel : label}
           </Button>
         </div>
       </div>
