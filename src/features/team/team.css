@@ -575,3 +575,13 @@
 .tw-sharing button[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
 .tw-sharing details { margin-block: 8px; }
 .tw-sharing summary { cursor: pointer; padding-block: 8px; }
+.tw-matrix-options { margin: 8px 0 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.tw-matrix-options summary { cursor: pointer; font-weight: 600; }
+.tw-matrix-options p { margin: 8px 0; color: var(--text-secondary); }
+.tw-axis { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; border: 0; padding: 0; min-width: 0; }
+.tw-axis select { max-width: 100%; }
+.tw-axis button { padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; }
+.tw-axis button:disabled { opacity: .45; }
+.tw-matrix tfoot :is(th, td) { background: var(--surface-1); border-top: 2px solid var(--border); font-weight: 600; }
+.tw-matrix tfoot small { display: block; font-weight: 400; }
+.tw-load.is-near .tw-meter span { background: #986209; }

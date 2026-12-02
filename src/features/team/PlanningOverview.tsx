@@ -1,7 +1,8 @@
 import { NativeSelect } from "../../components/ui/NativeSelect";
 import { WorkspacePageHeader } from "../../components/ui/WorkspacePage";
 import { durationLabel, civilDate, shiftDate, weekDates } from "../time/model";
-import { workload } from "./model";
+import { orderMatrix, WEEKLY_PRODUCTIVE_MINUTES, workload } from "./model";
+import { MatrixAxisOptions, useMatrixLayout } from "./MatrixViewOptions";
 import type { PlanningView } from "./useTeamPlanning";
 export function PlanningOverview(props: PlanningView) {
   const {
@@ -12,7 +13,7 @@ export function PlanningOverview(props: PlanningView) {
     week,
     totalHours,
     over,
-    missing,
+    totalAvailable,
     search,
     setSearch,
     filter,
@@ -25,9 +26,9 @@ export function PlanningOverview(props: PlanningView) {
     open,
     errorText,
     formatWeek,
-    shownProjects,
+    shownProjects: filteredProjects,
     allocationsByCell,
-    shownPeople,
+    shownPeople: filteredPeople,
     plan,
     setCapacity,
     setCapacityHours,
@@ -35,6 +36,12 @@ export function PlanningOverview(props: PlanningView) {
     setCell,
     setDraft,
   } = props;
+  const [projectLayout, updateProjects] = useMatrixLayout(props.matrixPreferenceKey + ":projects");
+  const [peopleLayout, updatePeople] = useMatrixLayout(props.matrixPreferenceKey + ":people");
+  const shownProjects = orderMatrix(filteredProjects.filter(row => !projectLayout.hidden.includes(row.id)), projectLayout);
+  const shownPeople = orderMatrix(filteredPeople.filter(row => !peopleLayout.hidden.includes(row.id)), peopleLayout);
+  const visibleMinutes = shownPeople.reduce((sum, person) => sum + workload(person.id, plan).planned, 0);
+  const visibleCapacity = shownPeople.reduce((sum, person) => sum + workload(person.id, plan).available, 0);
   return (
     <>
       <WorkspacePageHeader
@@ -99,8 +106,8 @@ export function PlanningOverview(props: PlanningView) {
           </strong>
         </div>
         <div>
-          <span>{tr("Capacity not set", "Capacidad sin configurar")}</span>
-          <strong>{loading || (error && !open) ? "—" : missing}</strong>
+          <span>{tr("Available weekly capacity", "Capacidad semanal disponible")}</span>
+          <strong>{loading || (error && !open) ? "—" : durationLabel(totalAvailable)} h</strong>
         </div>
         <div className="tw-summary-note">
           {tr(
@@ -145,11 +152,17 @@ export function PlanningOverview(props: PlanningView) {
           )}
         </span>
       </div>
+      <details className="tw-matrix-options">
+        <summary>{tr("Organize matrix", "Organizar matriz")}</summary>
+        <p>{tr("Hide or move rows and columns in your view. The plan and its assignments are unchanged.", "Oculta o mueve filas y columnas de tu vista. El plan y sus asignaciones no cambian.")}</p>
+        <MatrixAxisOptions label={tr("Project columns", "Columnas de proyectos")} rows={projects} layout={projectLayout} update={updateProjects} tr={tr} />
+        {manage && <MatrixAxisOptions label={tr("People rows", "Filas de personas")} rows={props.availablePeople} layout={peopleLayout} update={updatePeople} tr={tr} />}
+      </details>
       {!manage && (
         <p className="tw-info">
           {tr(
-            "Your plan, read-only. A workspace owner or admin manages allocations. Your timesheets remain private.",
-            "Tu plan es de solo lectura. El propietario o administrador gestiona las asignaciones. Tus hojas de horas siguen siendo privadas.",
+            "Your plan is read-only. A workspace owner or admin manages allocations. Recorded hours are separate.",
+            "Tu plan es de solo lectura. El propietario o administrador gestiona las asignaciones. Las horas registradas se consultan por separado.",
           )}
         </p>
       )}
@@ -210,7 +223,7 @@ export function PlanningOverview(props: PlanningView) {
                               (c) => c.id === p.id,
                             ) || {
                               id: p.id,
-                              minutes: 2400,
+                              minutes: WEEKLY_PRODUCTIVE_MINUTES,
                               unavailable: 0,
                               reserve: 0,
                               revision: 0,
@@ -230,9 +243,7 @@ export function PlanningOverview(props: PlanningView) {
                           <span>
                             <strong>{p.name}</strong>
                             <small>
-                              {load.available === null
-                                ? tr("Set capacity", "Configurar capacidad")
-                                : `${durationLabel(load.available)} h ${tr("available", "disponibles")}`}
+                              {`${durationLabel(load.available)} h ${tr("available", "disponibles")}`}
                             </small>
                           </span>
                         </button>
@@ -273,7 +284,7 @@ export function PlanningOverview(props: PlanningView) {
                         );
                       })}
                       <td
-                        className={`tw-load ${load.remaining !== null && load.remaining < 0 ? "is-over" : ""}`}
+                        className={`tw-load ${load.remaining < 0 ? "is-over" : load.ratio >= 0.9 ? "is-near" : ""}`}
                       >
                         <strong>
                           {durationLabel(load.planned)} h
@@ -315,6 +326,19 @@ export function PlanningOverview(props: PlanningView) {
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">{tr("Total · visible people", "Total · personas visibles")}</th>
+                  {shownProjects.map(project => (
+                    <td key={project.id}>{durationLabel(shownPeople.reduce((sum, person) => sum +
+                      (allocationsByCell.get(JSON.stringify([person.id, project.id])) || []).reduce((n, row) => n + row.minutes, 0), 0))} h</td>
+                  ))}
+                  <td className={visibleMinutes > visibleCapacity ? "tw-danger" : undefined}>
+                    <strong>{durationLabel(visibleMinutes)} / {durationLabel(visibleCapacity)} h</strong>
+                    <small>{tr("All projects", "Todos los proyectos")}</small>
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
           {!shownPeople.length && (
@@ -335,8 +359,8 @@ export function PlanningOverview(props: PlanningView) {
           )}
           <p className="tw-footnote">
             {tr(
-              "Capacity = working hours − time off − protected reserve. Load includes all projects, even when filtered. Planned hours are not timesheet entries. The focus warning is a product guideline, not a productivity score.",
-              "Capacidad = horas laborales − ausencias − reserva protegida. La carga incluye todos los proyectos, incluso al filtrar. Las horas planificadas no son horas registradas. La alerta de 3 proyectos es una pauta del producto, no una puntuación de productividad.",
+              "Default: 44 productive hours per person, less absences and reserve. Row load includes hidden projects. The footer totals visible people; cards show the whole team. Planned hours are separate from recorded time.",
+              "Base: 44 horas productivas por persona, menos ausencias y reserva. La carga por fila incluye proyectos ocultos. Abajo se totalizan las personas visibles; los indicadores de arriba muestran todo el equipo. Las horas planificadas no son horas registradas.",
             )}
           </p>
         </>

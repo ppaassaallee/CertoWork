@@ -51,9 +51,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/tests/team/harness.html");
 });
 async function capacity(page: Page) {
-  await page
-    .getByRole("button", { name: /Ana Martínez.*Set capacity/ })
-    .click();
+  await page.getByRole("button", { name: /Ana Martínez.*available/ }).click();
   const d = page.getByRole("dialog");
   await d.getByLabel("Protected reserve (hours)", { exact: true }).fill("8");
   await d.getByRole("button", { name: "Save plan", exact: true }).click();
@@ -81,7 +79,7 @@ async function activity(
   await expect(d.getByRole("button", { name: new RegExp(name) })).toBeVisible();
   await d.getByRole("button", { name: "Close", exact: true }).click();
 }
-test("capacity, direct/indirect breakdown, overload remains visible under filter, persistence", async ({
+test("capacity, direct/indirect breakdown, full load remains visible under filter, persistence", async ({
   page,
 }) => {
   await capacity(page);
@@ -92,13 +90,36 @@ test("capacity, direct/indirect breakdown, overload remains visible under filter
     "36:00 h",
   );
   await expect(page.getByRole("row", { name: /Ana Martínez/ })).toContainText(
-    "4:00 h over",
+    "0:00 h unallocated",
   );
+  const matrix = page.getByRole("table", { name: /Weekly allocations/ });
+  await expect(matrix.locator("tfoot")).toContainText("36:00");
+  await page.getByText("Organize matrix", { exact: true }).click();
+  const columns = page.getByRole("group", { name: "Project columns" });
+  await columns.getByRole("combobox").selectOption("q");
+  await columns.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(
+    matrix.getByRole("columnheader", { name: "Client onboarding" }),
+  ).toHaveCount(0);
+  await expect(matrix.getByRole("row", { name: /Ana Martínez/ })).toContainText(
+    "36:00 h",
+  );
+  await columns.getByRole("button", { name: "Show", exact: true }).click();
+  await columns.getByRole("button", { name: "Move earlier" }).click();
+  await expect(matrix.getByRole("columnheader").nth(1)).toHaveText(
+    "Client onboarding",
+  );
+  const people = page.getByRole("group", { name: "People rows" });
+  await people.getByRole("combobox").selectOption("ben");
+  await people.getByRole("button", { name: "Move earlier" }).click();
+  await expect(matrix.locator("tbody tr").first()).toContainText("Ben Torres");
+  await people.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(matrix.getByRole("row", { name: /Ben Torres/ })).toHaveCount(0);
   await page
     .getByRole("combobox", { name: "Project", exact: true })
     .selectOption("p");
   await expect(page.getByRole("row", { name: /Ana Martínez/ })).toContainText(
-    "4:00 h over",
+    "0:00 h unallocated",
   );
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByRole("row", { name: /Ana Martínez/ })).toContainText(
@@ -109,13 +130,36 @@ test("capacity, direct/indirect breakdown, overload remains visible under filter
   });
   await page.getByRole("button", { name: "Next week", exact: true }).click();
   await expect(page.getByRole("row", { name: /Ana Martínez/ })).toContainText(
-    "Set capacity",
+    "44:00 h available",
   );
   await page
     .getByRole("button", { name: "Previous week", exact: true })
     .click();
   await expect(page.getByRole("row", { name: /Ana Martínez/ })).toContainText(
     "36:00 h",
+  );
+});
+
+test("44-hour guard counts hidden projects and rejects an additional hour", async ({
+  page,
+}) => {
+  await activity(page, "Weekly focus", "44");
+  await page.getByText("Organize matrix", { exact: true }).click();
+  const columns = page.getByRole("group", { name: "Project columns" });
+  await columns.getByRole("combobox").selectOption("p");
+  await columns.getByRole("button", { name: "Hide", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Ana Martínez · Client onboarding:/ })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: "+ Add activity", exact: true })
+    .click();
+  await dialog.getByLabel("Activity", { exact: true }).fill("Over limit");
+  await dialog.getByLabel("Weekly allocation", { exact: true }).fill("1");
+  await dialog.getByRole("button", { name: "Save plan", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "exceed available weekly capacity",
   );
 });
 test("RACI validation, percent allocation and explicit removal", async ({
@@ -140,15 +184,15 @@ test("RACI validation, percent allocation and explicit removal", async ({
   await expect(d.getByRole("alert")).toContainText("at least one R");
   await d.getByRole("checkbox", { name: "Ana Martínez", exact: true }).check();
   await d.getByRole("button", { name: "Save plan" }).click();
-  await expect(d.getByRole("button", { name: /QA.*16:00 h/ })).toBeVisible();
-  await d.getByRole("button", { name: /QA.*16:00 h/ }).click();
+  await expect(d.getByRole("button", { name: /QA.*18:00 h/ })).toBeVisible();
+  await d.getByRole("button", { name: /QA.*18:00 h/ }).click();
   await expect(d.getByRole("combobox", { name: /Accountable/ })).toHaveValue(
     "ana",
   );
   await d.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(d.getByRole("alert")).toContainText("Recorded timesheets");
   await d.getByRole("button", { name: "Confirm removal" }).click();
-  await expect(d.getByRole("button", { name: /QA.*16:00 h/ })).toHaveCount(0);
+  await expect(d.getByRole("button", { name: /QA.*18:00 h/ })).toHaveCount(0);
 });
 test("Spanish, phone scrolling, drawer navigation and read-only member", async ({
   page,
@@ -191,7 +235,7 @@ test("Spanish, phone scrolling, drawer navigation and read-only member", async (
   await page.goto("/tests/team/harness.html?member=1");
   await expect(page.getByRole("row", { name: /Ben Torres/ })).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /Ana Martínez.*Set capacity/ }),
+    page.getByRole("button", { name: /Ana Martínez.*available/ }),
   ).toBeDisabled();
 });
 test("pending saves cannot be dismissed with Escape or close", async ({

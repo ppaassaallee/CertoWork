@@ -24,8 +24,9 @@ One navigation entry: **Team Work / Trabajo en equipo**.
 - **Timesheets / Hojas de horas:** existing personal actual time, timer, named sheets, project/item linkage and exports.
 - **Team planning / Planificación del equipo:** rows are people, columns are projects, cells are the sum of activity allocations for the selected Monday–Sunday week.
 - A cell opens one side drawer. Start with an activity name, optional existing item, hours or percentage, and direct/indirect contribution. Responsibility details stay in the same drawer; optional C/I choices are collapsed.
-- Clicking a person configures working hours, unavailable hours and protected reserve for that week. Forty hours is a form suggestion, never a presumed persisted capacity.
-- Overbooking is visible and allowed: managers can express a real constraint instead of hiding it. Unknown capacity remains unknown, not zero or forty hours.
+- The default is 44 productive hours per person per week. Clicking a person allows a lower weekly schedule, unavailable hours and protected reserve.
+- The matrix blocks increasing an overload based on the loaded weekly plan and allows reducing existing overload. It counts all projects, including hidden columns. This is a planning UI guard, not a new global capacity invariant for concurrent writers.
+- Organize matrix hides, restores and reorders columns and rows without altering assignments. Preferences are local per account and workspace. The footer totals visible people, with project subtotals and a load/capacity total across all projects.
 - Horizontal and vertical scrolling, sticky person/header cells, visible keyboard focus and native modal behavior support large matrices and small screens.
 - English and Spanish cover labels, empty states, errors and accessible names. No AI translation calls are involved.
 
@@ -47,7 +48,7 @@ All stored quantities are integer minutes.
 
 `Load percentage = Planned / Available × 100`
 
-Percent inputs use available capacity, not nominal contract hours. Zero capacity with positive allocations shows overload; unconfigured capacity has no ratio. Project totals are calculated from activities, never stored as an additional allocation. Billable/non-billable is a Timesheets concept and is not inferred from direct/indirect contribution.
+Percent inputs use available capacity, not nominal contract hours. Zero capacity with positive allocations shows overload; an unconfigured week uses 44 hours per person. Project totals are calculated from activities, never stored as an additional allocation. Billable/non-billable is a Timesheets concept and is not inferred from direct/indirect contribution.
 
 RACI is canonical for the normalized project/item/activity scope and is shared across weeks. It is not a historical weekly responsibility snapshot. Changing it does not assign tasks, invite users, grant access, send notifications, or create time entries. C and I do not overlap R/A or each other.
 
