@@ -1,4 +1,60 @@
 import { test, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { read } from "xlsx";
+
+test("weekly employee checklist nudges, records the week and switches language", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+  await page.goto("/tests/team/harness.html?weekly&member");
+  await expect(page.getByRole("status").filter({ hasText: "Submit hours for" })).toBeVisible();
+  await page.getByRole("button", { name: "Open weekly reporting" }).click();
+  const checklist = page.getByRole("region", { name: "My weekly checklist" });
+  await expect(checklist.getByText("Overdue")).toBeVisible();
+  await checklist.getByRole("button", { name: "Submit week" }).first().click();
+  await expect(checklist.getByText("Submitted late")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New reporting team" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Español" }).click();
+  await expect(page.getByText("Enviada tarde")).toBeVisible();
+});
+
+test("owner can create a reporting team and assign a workspace member", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+  await page.goto("/tests/team/harness.html?weekly");
+  await page.getByRole("button", { name: "Open weekly reporting" }).click();
+  await page.getByRole("button", { name: "New reporting team" }).click();
+  await page.getByLabel("Team name").fill("Client delivery");
+  await page.getByLabel("Direct supervisor").selectOption("claire");
+  await page.getByRole("button", { name: "Save team" }).click();
+  await expect(page.getByLabel("Reporting team")).toHaveValue("fixture-new");
+  await page.getByLabel("Workspace member").selectOption("ana");
+  await page.getByRole("button", { name: "Assign or move to this team" }).click();
+  const table = page.getByRole("region", { name: "Team compliance by week" });
+  await expect(table.getByRole("row", { name: /Ana Martínez/ })).toContainText("Not assigned");
+});
+
+test("supervisor sees missing weeks, exports a cross-month report, and previews a PDF", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+  await page.goto("/tests/team/harness.html?weekly&supervisor");
+  await page.getByRole("button", { name: "Open weekly reporting" }).click();
+  const table = page.getByRole("region", { name: "Team compliance by week" });
+  await expect(table.getByRole("row", { name: /Ben Torres/ })).toContainText("Overdue");
+  await expect(table.getByRole("row", { name: /Ben Torres/ })).toContainText("0%");
+  await expect(page.getByRole("button", { name: "Edit team" })).toHaveCount(0);
+  await page.getByLabel("From week").selectOption("2026-11-30");
+  await page.getByLabel("Through week").selectOption("2026-12-07");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "Download Excel" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("certo-timesheets-2026-11-30-2026-12-13.xlsx");
+  const workbook = read(await readFile((await download.path())!), { type: "buffer" });
+  expect(workbook.SheetNames).toEqual(["Hours summary", "Compliance", "Time entries"]);
+  expect(workbook.Sheets["Compliance"].D2.v).toBe("Not assigned");
+  expect(workbook.Sheets["Time entries"].C2.v).toBe("=Sample billable task");
+  expect(workbook.Sheets["Time entries"].C2.f).toBeUndefined();
+  expect(workbook.Sheets["Time entries"].G2.v).toBe(1.5);
+  await page.getByRole("button", { name: "Prepare PDF" }).click();
+  await expect(page.getByRole("button", { name: "Print / save PDF" })).toBeVisible();
+  await expect(page.frameLocator("iframe").getByRole("heading", { name: "Weekly timesheets" })).toBeVisible();
+});
 
 test("send requires preview and explicit confirmation; only owners see team review", async ({
   page,
