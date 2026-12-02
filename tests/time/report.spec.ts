@@ -3,7 +3,7 @@ test.beforeEach(async ({ page }) => {
   await page.route(/https:\/\/.*(googleapis|firebaseio)\.com/, (route) => route.abort());
   await page.goto("/tests/time/harness.html?report-fixture=1");
 });
-test("PDF selects sheets and dates, previews full detail and invokes native print", async ({ page, context }) => {
+test("PDF selects sheets and dates, previews full detail and invokes native print", async ({ page, context }, info) => {
   await expect(page.getByRole("button", { name: "Export PDF" })).toBeEnabled();
   await page.getByRole("button", { name: "Export PDF" }).click();
   const dialog = page.getByRole("dialog", { name: "Export timesheet to PDF" });
@@ -21,7 +21,7 @@ test("PDF selects sheets and dates, previews full detail and invokes native prin
   const printPage = await context.newPage();
   await printPage.setContent(srcdoc!);
   await printPage.pdf({
-    path: "output/pdf/certo-timesheet-sample.pdf",
+    path: info.outputPath("certo-timesheet-sample.pdf"),
     format: "A4",
     printBackground: true,
     preferCSSPageSize: true,

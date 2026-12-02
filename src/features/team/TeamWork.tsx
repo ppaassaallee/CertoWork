@@ -6,6 +6,7 @@ import { PlanningOverview } from "./PlanningOverview";
 import { PlanningDrawer } from "./PlanningDrawer";
 import { WorkspaceViewNav } from "../../components/ui/WorkspacePage";
 import { teamCoordination } from "../../lib/team/coordination";
+import { reportingStore } from "../../lib/team/reportingStorage";
 import type { Person } from "./model";
 import type { TimeTarget } from "../time/model";
 import { TimeSharing } from "./TimeSharing";
@@ -13,17 +14,34 @@ import "./team.css";
 const Timesheets = lazy(() => import("../time/TimeWorkspace"));
 const WeeklyReporting = lazy(() => import("./WeeklyReporting"));
 type Props = PlanningProps & {
-  tab: "time" | "planning";
-  onTab: Dispatch<"time" | "planning">;
+  tab: "time" | "planning" | "reporting";
+  onTab: Dispatch<"time" | "planning" | "reporting">;
   routeNavigation?: boolean;
   reviewTeamTime?: boolean;
   timeAuthors?: Person[];
   onCreateProject?: (_name: string) => Promise<string>;
   coordinationRepository?: ReturnType<typeof teamCoordination>;
+  reportingRepository?: ReturnType<typeof reportingStore>;
 };
 export default function TeamWork(props: Props) {
   const locale = useLocale();
   const tr = (en: string, es: string) => localize(locale, en, es);
+  const [reviewAccess, setReviewAccess] = useState<boolean | null>(null);
+  const liveReporting = props.routeNavigation || Boolean(props.reportingRepository);
+  useEffect(() => {
+    if (!liveReporting || props.tab !== "planning" || props.reviewTeamTime || reviewAccess !== null) return;
+    let active = true;
+    void (props.reportingRepository || reportingStore(props.workspaceId)).teams(false, props.userId)
+      .then(teams => { if (active) setReviewAccess(teams.length > 0); })
+      .catch(() => { /* The direct reporting route will present a retry. */ });
+    return () => { active = false; };
+  }, [liveReporting, props.tab, props.reviewTeamTime, props.reportingRepository, props.workspaceId, props.userId, reviewAccess]);
+  const reporting = (variant: "personal" | "team") => <Suspense fallback={<p role="status">{tr("Loading reporting…", "Cargando reportes…")}</p>}>
+    <WeeklyReporting key={props.workspaceId + ":" + props.userId + ":" + variant}
+      workspaceId={props.workspaceId} userId={props.userId} owner={Boolean(props.reviewTeamTime)}
+      people={props.people} projects={props.projects} items={props.items} workspaceName={props.workspaceName}
+      repository={props.reportingRepository} variant={variant} onReviewAccess={setReviewAccess} />
+  </Suspense>;
   return (
     <section
       className="cw-team-work"
@@ -33,20 +51,15 @@ export default function TeamWork(props: Props) {
         active={props.tab}
         className="tw-tabs"
         items={[
-          { id: "time", label: tr("Timesheets", "Hojas de horas"), ...(props.routeNavigation ? { to: "/team-work" } : { onSelect: () => props.onTab("time") }) },
+          { id: "time", label: props.routeNavigation ? tr("My time", "Mi tiempo") : tr("Timesheets", "Hojas de horas"), ...(props.routeNavigation ? { to: "/team-work" } : { onSelect: () => props.onTab("time") }) },
           { id: "planning", label: tr("Team planning", "Planificación del equipo"), ...(props.routeNavigation ? { to: "/team-work/planning" } : { onSelect: () => props.onTab("planning") }) },
+          ...(liveReporting && (props.reviewTeamTime || reviewAccess || props.tab === "reporting") ? [
+            { id: "reporting", label: tr("Team reporting", "Reportes del equipo"), ...(props.routeNavigation ? { to: "/team-work/reporting" } : { onSelect: () => props.onTab("reporting") }) },
+          ] : []),
         ]}
         label={tr("Team Work views", "Vistas de trabajo en equipo")}
       />
       {props.tab === "time" ? (
-        <>
-        {props.routeNavigation && <Suspense fallback={null}>
-          <WeeklyReporting key={props.workspaceId + ":" + props.userId + ":" + Boolean(props.reviewTeamTime)}
-            workspaceId={props.workspaceId} userId={props.userId} owner={Boolean(props.reviewTeamTime)}
-            people={props.people} projects={props.projects} items={props.items} workspaceName={props.workspaceName} />
-        </Suspense>}
-        {props.routeNavigation && <TimeSharing key={String(props.reviewTeamTime)} workspaceId={props.workspaceId} userId={props.userId}
-          owner={Boolean(props.reviewTeamTime)} people={props.people} authors={props.timeAuthors || props.people} projects={props.projects} />}
         <Suspense
           fallback={
             <p role="status">{tr("Loading time…", "Cargando horas…")}</p>
@@ -59,10 +72,18 @@ export default function TeamWork(props: Props) {
             items={props.items}
             person={props.person}
             workspaceName={props.workspaceName}
+            weeklyTools={liveReporting && <>
+              {reporting("personal")}
+              {props.routeNavigation && <TimeSharing workspaceId={props.workspaceId} userId={props.userId} purpose="personal"
+                owner={false} people={props.people} authors={props.people} projects={props.projects} />}
+            </>}
           />
         </Suspense>
-        </>
-      ) : (
+      ) : props.tab === "reporting" ? <>
+        {reporting("team")}
+        {props.routeNavigation && props.reviewTeamTime && <TimeSharing workspaceId={props.workspaceId} userId={props.userId}
+          purpose="review" owner people={props.people} authors={props.timeAuthors || props.people} projects={props.projects} />}
+      </> : (
         <PlanningWithRoster {...props} />
       )}
     </section>

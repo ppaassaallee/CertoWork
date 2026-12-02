@@ -15,18 +15,30 @@ import {
 } from "../../src/lib/team/coordination";
 import { civilDate } from "../../src/features/time/model";
 import WeeklyReporting from "../../src/features/team/WeeklyReporting";
-import { type reportingStore, type ReportingAssignment, type ReportingTeam } from "../../src/lib/team/reportingStorage";
+import { type reportingStore, type ReportingAssignment, type ReportingTeam, type WeeklyReceipt } from "../../src/lib/team/reportingStorage";
 import { reportingToday, reportingWeeks } from "../../src/features/team/reportingCalendar";
 import "../../src/index.css";
 const reportingTeams: ReportingTeam[] = [{ id: "r", name: "Engineering", supervisorId: "claire" }];
 const reportingPeople = [{ id: "ana", name: "Ana Martínez" }, { id: "ben", name: "Ben Torres" }, { id: "claire", name: "Claire Chen" }];
 const reportingAssignments = new Map<string, ReportingAssignment>();
-const reportingReceipts = new Map<string, { startMs: number; submittedAt: number }[]>();
+const reportingReceipts = new Map<string, WeeklyReceipt[]>();
 const first = reportingWeeks("2026-12")[0];
 reportingAssignments.set("ben", { id: "ben", teamId: "r", startMs: first.startMs });
 const reporting: ReturnType<typeof reportingStore> = {
   async teams(owner, uid) { return reportingTeams.filter(team => owner || team.supervisorId === uid); },
-  async members(id) { return [...reportingAssignments.values()].filter(row => row.teamId === id); },
+  async review(id, firstMs, lastMs) {
+    return { members: [...reportingAssignments.values()].filter(row => row.teamId === id).map(row => ({
+      id: row.id, periods: [{ startMs: row.startMs, endMs: null }], current: true, canExport: true, rows: [],
+      receipts: (reportingReceipts.get(row.id) ?? []).filter(r => r.startMs >= firstMs && r.startMs <= lastMs),
+    })) };
+  },
+  async export(id, firstMs, lastMs, personId) {
+    const { members } = await reporting.review(id, firstMs, lastMs);
+    return { members: members.filter(row => !personId || row.id === personId).map(row => ({ ...row, rows: [{
+      id: "weekly-entry", workspaceId: "test", userId: row.id, sheetId: "default", projectId: "", itemId: "",
+      date: reportingToday(), description: "=Sample billable task", minutes: 90, billable: true,
+    }] })) };
+  },
   async assignment(uid) { return reportingAssignments.get(uid) ?? null; },
   async saveTeam(id, name, supervisorId) {
     const previous = reportingTeams.findIndex(team => team.id === id);
@@ -35,15 +47,18 @@ const reporting: ReturnType<typeof reportingStore> = {
     else reportingTeams[previous] = row;
     return row.id;
   },
-  async assign(uid, teamId, startMs) { reportingAssignments.set(uid, { id: uid, teamId, startMs }); },
+  async assign(uid, teamId) {
+    const today = reportingToday();
+    const startMs = reportingWeeks(today.slice(0, 7)).find(week => week.to >= today)!.startMs;
+    reportingAssignments.set(uid, { id: uid, teamId, startMs });
+  },
   async unassign(uid) { reportingAssignments.delete(uid); },
   async receipts(uid, firstMs, lastMs) { return (reportingReceipts.get(uid) ?? []).filter(row => row.startMs >= firstMs && row.startMs <= lastMs); },
-  async submit(uid, week) { reportingReceipts.set(uid, [...(reportingReceipts.get(uid) ?? []), { startMs: week.startMs, submittedAt: Date.now() }]); },
-  async hours(uid, from, to) {
-    return reportingToday() >= from && reportingToday() <= to ? [{
-      id: "weekly-entry", workspaceId: "test", userId: uid, sheetId: "default", projectId: "", itemId: "",
-      date: reportingToday(), description: "=Sample billable task", minutes: 90, billable: true,
-    }] : [];
+  async submit(week, version = 0) {
+    const uid = "ben";
+    const receipts = reportingReceipts.get(uid) ?? [];
+    reportingReceipts.set(uid, [...receipts.filter(r => r.startMs !== week.startMs),
+      { startMs: week.startMs, submittedAt: receipts.find(r => r.startMs === week.startMs)?.submittedAt ?? Date.now(), version: version + 1 }]);
   },
 };
 const weeks = new Map<string, Plan>();
@@ -99,7 +114,7 @@ const coordination: ReturnType<typeof teamCoordination> = {
   },
 };
 function App() {
-  const [tab, onTab] = useState<"time" | "planning">("planning");
+  const [tab, onTab] = useState<"time" | "planning" | "reporting">("planning");
   return (
     <>
       <nav>
@@ -172,6 +187,8 @@ function App() {
           onTab={onTab}
           repository={repository}
           coordinationRepository={coordination}
+          reportingRepository={location.search.includes("navigation") ? reporting : undefined}
+          reviewTeamTime={location.search.includes("navigation")}
           onCreateProject={async () => "manual-project"}
         />
       )}

@@ -6,20 +6,55 @@ on:
     paths:
       - firestore.rules
       - firestore.indexes.json
+      - functions/src/teamWork.ts
       - firebase.json
       - .firebaserc
       - .github/workflows/deploy-firestore.yml
   workflow_dispatch:
+    inputs:
+      deploy_team_work:
+        description: Also publish the Team Work callable (safe retry)
+        type: boolean
+        default: false
+
+concurrency:
+  group: firestore-production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Check whether Team Work needs backend deployment
+        id: team_work
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          MANUAL: ${{ inputs.deploy_team_work }}
+        run: |
+          required=false
+          authority_sha=$(git log --first-parent -1 --format=%H -- functions/src/teamWork.ts)
+          if [ "$MANUAL" = true ] || [ "$authority_sha" = "$GITHUB_SHA" ] || { [ -n "$BEFORE_SHA" ] && ! git diff --quiet "$BEFORE_SHA" HEAD -- functions/src/teamWork.ts; }; then
+            required=true
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+      - if: steps.team_work.outputs.required == 'true'
+        run: npm ci --prefix functions && npm run build --prefix functions
+      - name: Publish Team Work callable before closing old write paths
+        if: steps.team_work.outputs.required == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          test -n "$FIREBASE_SERVICE_ACCOUNT"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/team-work-deployer.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/team-work-deployer.json"
+          npx --yes firebase-tools@14.27.0 deploy --only functions:daily-plan:teamWorkCommand --project gen-lang-client-0277783597 --non-interactive
       - name: Deploy rules and indexes
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}

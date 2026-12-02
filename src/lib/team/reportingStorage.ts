@@ -1,13 +1,20 @@
-import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where, setDoc, deleteDoc, serverTimestamp, type Firestore } from "firebase/firestore";
+import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where, setDoc, serverTimestamp, type Firestore } from "firebase/firestore";
 import { db } from "../firebase";
-import { timeStore, type PageCursor } from "../time/storage";
+import { callTeamWork, type TeamCommand } from "./commands";
 import type { ReportingWeek } from "../../features/team/reportingCalendar";
 import type { TimeEntry } from "../../features/time/model";
 
 export type ReportingTeam = { id: string; name: string; supervisorId: string };
-export type ReportingAssignment = { id: string; teamId: string; startMs: number };
-export type WeeklyReceipt = { startMs: number; submittedAt: number };
-export function reportingStore(workspaceId: string, database: Firestore = db) {
+export type ReportingAssignment = { id: string; teamId: string; startMs: number; eligibleFrom?: number };
+export type WeeklyReceipt = { startMs: number; submittedAt: number; version: number };
+export type ReportingMember = {
+  id: string; periods: { startMs: number; endMs: number | null }[]; current: boolean;
+  receipts: WeeklyReceipt[]; rows: TimeEntry[]; canExport: boolean;
+};
+export function assignedInWeek(member: ReportingMember, week: ReportingWeek) {
+  return member.periods.some(p => week.startMs >= p.startMs && (p.endMs === null || week.startMs < p.endMs));
+}
+export function reportingStore(workspaceId: string, database: Firestore = db, run: TeamCommand = callTeamWork) {
   const root = `workspaces/${workspaceId}`;
   const teams = collection(database, root, "reporting_teams");
   const assigned = collection(database, root, "reporting_assignments");
@@ -18,7 +25,10 @@ export function reportingStore(workspaceId: string, database: Firestore = db) {
   };
   return {
     teams: (owner: boolean, uid: string) => readRows<ReportingTeam>(teams, owner ? undefined : "supervisorId", uid),
-    members: (id: string) => readRows<ReportingAssignment>(assigned, "teamId", id),
+    review: (teamId: string, first: number, last: number) => run<{ members: ReportingMember[] }>({ action: "review", workspaceId, teamId, first, last }),
+    export: (teamId: string, first: number, last: number, personId?: string) => run<{ members: ReportingMember[] }>({
+      action: "export", workspaceId, teamId, first, last, ...(personId ? { personId } : {}),
+    }),
     async assignment(uid: string): Promise<ReportingAssignment | null> {
       const row = await getDocFromServer(doc(assigned, uid));
       return row.exists() ? { ...row.data(), id: uid } as ReportingAssignment : null;
@@ -28,35 +38,17 @@ export function reportingStore(workspaceId: string, database: Firestore = db) {
       await setDoc(ref, { name, supervisorId, updatedAt: serverTimestamp() });
       return ref.id;
     },
-    assign(uid: string, teamId: string, startMs: number) {
-      return setDoc(doc(assigned, uid), { teamId, startMs, updatedAt: serverTimestamp() });
+    async assign(uid: string, teamId: string) {
+      await run({ action: "assign", workspaceId, personId: uid, teamId });
     },
-    unassign(uid: string) { return deleteDoc(doc(assigned, uid)); },
+    async unassign(uid: string) { await run({ action: "assign", workspaceId, personId: uid, teamId: null }); },
     async receipts(uid: string, firstMs: number, lastMs: number): Promise<WeeklyReceipt[]> {
       const ref = collection(database, root, "time_users", uid, "weekly_receipts");
       const result = await getDocsFromServer(query(ref, where("startMs", ">=", firstMs), where("startMs", "<=", lastMs)));
-      return result.docs.map(row => ({ startMs: row.data().startMs, submittedAt: row.data().submittedAt.toMillis() }));
+      return result.docs.map(row => ({ startMs: row.data().startMs, submittedAt: row.data().submittedAt.toMillis(), version: row.data().version ?? 0 }));
     },
-    async submit(uid: string, week: ReportingWeek) {
-      const evidence = await getDocsFromServer(query(collection(database, root, "time_users", uid, "entries"),
-        where("date", ">=", week.from), where("date", "<=", week.to), limit(1)));
-      if (evidence.empty) throw new Error("week_empty");
-      return setDoc(doc(database, root, "time_users", uid, "weekly_receipts", String(week.startMs)), {
-        startMs: week.startMs, evidenceId: evidence.docs[0].id, submittedAt: serverTimestamp(),
-      });
-    },
-    async hours(uid: string, from: string, to: string): Promise<TimeEntry[]> {
-      const repo = timeStore(workspaceId, uid, database);
-      let cursor: PageCursor | undefined;
-      const rows: TimeEntry[] = [];
-      for (let i = 0; i < 21; i++) {
-        const page = await repo.loadWeek(from, to, cursor, true);
-        rows.push(...page.rows);
-        if (rows.length > 2000) break;
-        if (!page.more) return rows;
-        cursor = page.cursor;
-      }
-      throw new Error("reporting_limit");
+    async submit(week: ReportingWeek, expectedVersion = 0) {
+      await run({ action: "submit", workspaceId, week: week.startMs, expectedVersion });
     },
   };
 }

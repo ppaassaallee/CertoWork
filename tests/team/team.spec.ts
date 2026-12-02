@@ -10,6 +10,7 @@ test("weekly employee checklist nudges, records the week and switches language",
   const checklist = page.getByRole("region", { name: "My weekly checklist" });
   await expect(checklist.getByText("Overdue")).toBeVisible();
   await checklist.getByRole("button", { name: "Submit week" }).first().click();
+  await checklist.getByRole("button", { name: "Confirm submission" }).click();
   await expect(checklist.getByText("Submitted late")).toBeVisible();
   await expect(page.getByRole("button", { name: "New reporting team" })).toHaveCount(0);
   await page.getByRole("button", { name: "Español" }).click();
@@ -29,6 +30,24 @@ test("owner can create a reporting team and assign a workspace member", async ({
   await page.getByRole("button", { name: "Assign or move to this team" }).click();
   const table = page.getByRole("region", { name: "Team compliance by week" });
   await expect(table.getByRole("row", { name: /Ana Martínez/ })).toContainText("Not assigned");
+});
+
+test("reporting has its own destination; week and project survive navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto("/tests/team/harness.html?navigation");
+  await page.getByRole("button", { name: "Next week" }).click();
+  const week = page.locator('input[type="date"]').first();
+  await expect(week).toHaveValue("2026-12-14");
+  await page.getByRole("combobox", { name: "Project filter" }).selectOption("p");
+  await page.getByRole("button", { name: "Team reporting", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Team reporting", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Missing submissions" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Team planning", exact: true }).click();
+  await expect(week).toHaveValue("2026-12-14");
+  await expect(page.getByRole("combobox", { name: "Project filter" })).toHaveValue("p");
 });
 
 test("supervisor sees missing weeks, exports a cross-month report, and previews a PDF", async ({ page }) => {
@@ -53,7 +72,7 @@ test("supervisor sees missing weeks, exports a cross-month report, and previews 
   expect(workbook.Sheets["Time entries"].G2.v).toBe(1.5);
   await page.getByRole("button", { name: "Prepare PDF" }).click();
   await expect(page.getByRole("button", { name: "Print / save PDF" })).toBeVisible();
-  await expect(page.frameLocator("iframe").getByRole("heading", { name: "Weekly timesheets" })).toBeVisible();
+  await expect(page.frameLocator('iframe[title="Weekly timesheet report preview"]').getByRole("heading", { name: "Weekly timesheets" })).toBeVisible();
 });
 
 test("send requires preview and explicit confirmation; only owners see team review", async ({
@@ -101,9 +120,7 @@ test("an external person and a new project become plannable without leaving the 
   await expect(page.getByRole("dialog").getByText("Launch Prep")).toBeVisible();
 });
 test.beforeEach(async ({ page }) => {
-  await page.route(/https:\/\/.*(googleapis|firebaseio)\.com/, (route) =>
-    route.abort(),
-  );
+  await page.route("**/*", route => route.request().url().startsWith("http://localhost:3121/") ? route.continue() : route.abort());
   await page.goto("/tests/team/harness.html");
 });
 async function capacity(page: Page) {
@@ -172,7 +189,7 @@ test("capacity, direct/indirect breakdown, full load remains visible under filte
   await people.getByRole("button", { name: "Hide", exact: true }).click();
   await expect(matrix.getByRole("row", { name: /Ben Torres/ })).toHaveCount(0);
   await page
-    .getByRole("combobox", { name: "Project", exact: true })
+    .getByRole("combobox", { name: "Project filter", exact: true })
     .selectOption("p");
   await expect(page.getByRole("row", { name: /Ana Martínez/ })).toContainText(
     "0:00 h unallocated",

@@ -3,65 +3,77 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { connectFirestoreEmulator, getFirestore, terminate, doc, setDoc, serverTimestamp } from "firebase/firestore";
 import { timeStore } from "../../src/lib/time/storage";
 import { reportingStore } from "../../src/lib/team/reportingStorage";
-import { reportingToday, reportingWeeks } from "../../src/features/team/reportingCalendar";
+import { reportingWeeks } from "../../src/features/team/reportingCalendar";
+import { teamBackend } from "./backendFixture";
 
-assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8097", "Only run against the local emulator");
+let now = Date.parse("2026-12-10T16:00:00Z");
+const backend = teamBackend("weekly-integrity", () => now);
 const apps = ["owner", "member", "viewer", "outsider"].map(uid => {
   const app = initializeApp({ projectId: "demo-certo-time" }, "weekly-test-" + uid);
   const db = getFirestore(app);
   connectFirestoreEmulator(db, "127.0.0.1", 8097, { mockUserToken: { sub: uid, email: uid + "@example.com", email_verified: true } });
-  return { app, db };
+  return { app, db, report: reportingStore("w", db, backend.run(uid)) };
 });
 const [owner, member, viewer, outsider] = apps;
 try {
-  const reports = reportingStore("w", owner.db);
-  const author = reportingStore("w", member.db);
-  const supervisor = reportingStore("w", viewer.db);
-  const today = reportingToday();
-  const month = today.slice(0, 7);
-  const active = reportingWeeks(month).find(row => row.from <= today && row.to >= today)!;
-  const previousMonth = new Date(Date.parse(month + "-01T00:00:00Z") - 1000).toISOString().slice(0, 7);
-  const closed = reportingWeeks(previousMonth).at(-1)!;
+  const reports = owner.report;
+  const author = member.report;
+  const supervisor = viewer.report;
+  const [first, active, next] = reportingWeeks("2026-12");
   const ownHours = timeStore("w", "member", member.db);
-  const entry = { workspaceId: "w", userId: "member", sheetId: "default", projectId: "", itemId: "", description: "Reporting QA", minutes: 90, billable: false };
+  const entry = { id: "weekly_evidence_fixture", workspaceId: "w", userId: "member", sheetId: "default", projectId: "", itemId: "", date: "2026-12-09", description: "Reporting QA", minutes: 90, billable: false };
   assert.equal(await author.assignment("member"), null);
   const team = await reports.saveTeam("", "Engineering", "viewer");
   const otherTeam = await reports.saveTeam("", "Other", "owner");
   assert.deepEqual((await supervisor.teams(false, "viewer")).map(row => row.id), [team]);
   await assert.rejects(supervisor.teams(true, "viewer"));
   await assert.rejects(supervisor.saveTeam(team, "Forged", "viewer"));
-  await assert.rejects(supervisor.assign("member", team, closed.startMs));
-  await assert.rejects(reports.assign("outsider", team, closed.startMs));
-  await reports.assign("member", team, closed.startMs);
-  assert.deepEqual((await supervisor.members(team)).map(row => row.id), ["member"]);
-  await assert.rejects(supervisor.members(otherTeam));
-  await assert.rejects(reportingStore("w", outsider.db).members(team));
-  await assert.rejects(supervisor.hours("four", active.from, active.to));
-  await assert.rejects(author.submit("member", active), /week_empty/);
-  await ownHours.save({ ...entry, id: "qa_closed", date: closed.to });
-  await ownHours.save({ ...entry, id: "qa_active", date: active.to });
-  const forge = (date: number, evidenceId: string) =>
-    setDoc(doc(member.db, `workspaces/w/time_users/member/weekly_receipts/${date}`), {
-      startMs: date, evidenceId, submittedAt: serverTimestamp(),
-    });
-  await assert.rejects(forge(active.startMs, "qa_closed"));
-  await assert.rejects(forge(active.startMs, "nonexistent"));
-  await assert.rejects(author.submit("member", closed));
-  await author.submit("member", active);
-  await assert.rejects(author.submit("member", active));
-  assert.equal((await supervisor.receipts("member", active.startMs, active.startMs)).length, 1);
-  assert.equal((await supervisor.hours("member", active.from, active.to)).some(row => row.id === "qa_active"), true);
-  await assert.rejects(timeStore("w", "member", viewer.db).remove("qa_active"));
+  await assert.rejects(supervisor.assign("member", team));
+  await assert.rejects(reports.assign("outsider", team));
+  await reports.assign("member", team);
+  assert.deepEqual((await supervisor.review(team, active.startMs, active.startMs)).members.map(row => row.id), ["member"]);
+  await assert.rejects(supervisor.review(otherTeam, active.startMs, active.startMs));
+  await assert.rejects(outsider.report.review(team, active.startMs, active.startMs));
+  await assert.rejects(author.submit(active), /week_empty/);
+  await ownHours.save(entry);
+  await assert.rejects(setDoc(doc(member.db, `workspaces/w/time_users/member/weekly_receipts/${active.startMs}`), {
+    startMs: active.startMs, evidenceId: entry.id, submittedAt: serverTimestamp(),
+  }));
+  await assert.rejects(author.submit(first));
+  await author.submit(active);
+  await assert.rejects(author.submit(active), /submission_conflict/);
+  assert.equal((await supervisor.export(team, active.startMs, active.startMs)).members[0].rows[0].minutes, 90);
+  await ownHours.save({ ...entry, minutes: 120 });
+  assert.equal((await supervisor.export(team, active.startMs, active.startMs)).members[0].rows[0].minutes, 90);
+  await author.submit(active, 1);
+  await ownHours.remove(entry.id);
+  const after = (await supervisor.export(team, active.startMs, active.startMs)).members[0];
+  assert.equal(after.rows[0].minutes, 120);
+  assert.equal(after.receipts[0].version, 2);
   await assert.rejects(timeStore("w", "member", viewer.db).timer());
-  await assert.rejects(reportingStore("w", outsider.db).receipts("member", active.startMs, active.startMs));
-  await reports.assign("member", otherTeam, closed.startMs);
-  await assert.rejects(supervisor.hours("member", active.from, active.to));
+  await assert.rejects(outsider.report.receipts("member", active.startMs, active.startMs));
+  await reports.assign("member", otherTeam);
+  const old = (await supervisor.export(team, active.startMs, active.startMs)).members[0];
+  assert.equal(old.current, false);
+  assert.equal(old.canExport, false);
+  assert.equal(old.receipts[0].version, 2);
+  assert.deepEqual(old.rows, []);
+  assert.equal(old.periods[0].endMs, next.startMs);
+  assert.deepEqual((await reports.review(otherTeam, active.startMs, active.startMs)).members[0].receipts, []);
+  assert.equal((await reports.export(team, active.startMs, active.startMs)).members[0].rows[0].minutes, 120);
   await assert.rejects(supervisor.receipts("member", active.startMs, active.startMs));
-  assert.equal((await reports.receipts("member", active.startMs, active.startMs)).length, 1);
-  console.log("PASS: weekly evidence, immutable receipts, hard cutoff, distinct teams, supervisor read-only scope and revocation");
+  const closedReceipt = backend.database.doc(`workspaces/w/time_users/member/weekly_receipts/${next.startMs}`);
+  await closedReceipt.set({ startMs: next.startMs, submittedAt: new Date("2026-12-18T12:00:00Z"), evidenceId: "legacy" });
+  const legacy = (await reports.export(otherTeam, next.startMs, next.startMs)).members[0];
+  assert.equal(legacy.receipts[0].version, 0);
+  assert.deepEqual(legacy.rows, []);
+  now = Date.parse("2027-01-01T06:00:00Z");
+  await assert.rejects(author.submit(active, 2), /week_closed/);
+  console.log("PASS: immutable snapshot versions, deadline, historical compliance preserved, former supervisor receives status only");
 } finally {
   for (const { db, app } of apps) {
     await terminate(db);
     await deleteApp(app);
   }
+  await backend.close();
 }

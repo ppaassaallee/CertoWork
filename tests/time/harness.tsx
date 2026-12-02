@@ -46,8 +46,9 @@ const repository: ReturnType<typeof timeStore> = {
   },
   async stop() {
     if (timer) {
-      const { startedAtMs: _started, ...value } = timer;
+      const { startedAtMs: _started, timerId: _timerId, ...value } = timer;
       void _started;
+      void _timerId;
       const row = { ...value, id: crypto.randomUUID(), minutes: 1 };
       rows.push(row);
       timer = null;
@@ -55,7 +56,8 @@ const repository: ReturnType<typeof timeStore> = {
     }
     return null;
   },
-  async discardTimer() {
+  async discardTimer(_expected, recovered) {
+    if (recovered) rows.push(recovered);
     timer = null;
   },
 };

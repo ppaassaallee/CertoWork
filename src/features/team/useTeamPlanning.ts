@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocale } from "../../lib/useLocale";
 import { localize } from "../../lib/localize";
-import { civilDate, weekDates, type TimeTarget } from "../time/model";
+import { weekDates, type TimeTarget } from "../time/model";
+import { reportingToday } from "./reportingCalendar";
+import { useTeamViewPreference } from "./useViewPreference";
 import { teamStore } from "../../lib/team/storage";
 import {
   EMPTY_PLAN,
@@ -43,14 +45,14 @@ export function useTeamPlanning({
     () => repository || teamStore(workspaceId, userId, manage),
     [repository, workspaceId, userId, manage],
   );
-  const [week, setWeek] = useState(() => weekDates(civilDate())[0]);
+  const [week, setWeek] = useTeamViewPreference(workspaceId, userId, "planning-week", () => weekDates(reportingToday())[0]);
   const [plan, setPlan] = useState<Plan>(EMPTY_PLAN);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [filter, setFilter] = useState("");
-  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useTeamViewPreference(workspaceId, userId, "planning-project", "");
+  const [search, setSearch] = useTeamViewPreference(workspaceId, userId, "planning-search", "");
   const [cell, setCell] = useState<{
     personId: string;
     projectId: string;
