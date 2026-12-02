@@ -40,6 +40,18 @@ export type Plan = {
   raci: Raci[];
 };
 export const EMPTY_PLAN: Plan = { allocations: [], capacities: [], raci: [] };
+export const WEEKLY_PRODUCTIVE_MINUTES = 44 * 60;
+
+export type MatrixLayout = { order: string[]; hidden: string[] };
+export function orderMatrix<T extends { id: string }>(
+  rows: T[],
+  layout: MatrixLayout,
+) {
+  const rank = new Map(layout.order.map((id, index) => [id, index]));
+  return [...rows].sort(
+    (a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity),
+  );
+}
 
 export function teamPeople(
   members: WorkspaceMember[],
@@ -117,20 +129,18 @@ export function workload(personId: string, plan: Plan) {
   const rows = plan.allocations.filter((a) => a.personId === personId);
   const planned = rows.reduce((n, a) => n + a.minutes, 0);
   const available = capacity
-    ? capacity.minutes - capacity.unavailable - capacity.reserve
-    : null;
+    ? Math.max(
+        0,
+        Math.min(capacity.minutes, WEEKLY_PRODUCTIVE_MINUTES) -
+          capacity.unavailable -
+          capacity.reserve,
+      )
+    : WEEKLY_PRODUCTIVE_MINUTES;
   return {
     planned,
     available,
-    remaining: available === null ? null : available - planned,
-    ratio:
-      available === null
-        ? null
-        : available === 0
-          ? planned
-            ? Infinity
-            : 0
-          : planned / available,
+    remaining: available - planned,
+    ratio: available === 0 ? (planned ? Infinity : 0) : planned / available,
     direct: rows
       .filter((a) => a.contribution === "direct")
       .reduce((n, a) => n + a.minutes, 0),
@@ -140,6 +150,20 @@ export function workload(personId: string, plan: Plan) {
     projects: new Set(rows.filter((a) => a.minutes > 0).map((a) => a.projectId))
       .size,
   };
+}
+
+/** Existing overload can be reduced, but should not be increased by a new edit. */
+export function fitsWeeklyAllocation(
+  plan: Plan,
+  personId: string,
+  id: string,
+  minutes: number,
+) {
+  const { planned, available } = workload(personId, plan);
+  const previous =
+    plan.allocations.find((row) => row.id === id && row.personId === personId)
+      ?.minutes ?? 0;
+  return planned - previous + minutes <= Math.max(available, planned);
 }
 export async function scopeKey(
   projectId: string,

@@ -125,8 +125,8 @@ export function PlanningDrawer(props: PlanningView) {
               <>
                 <p className="tw-info">
                   {tr(
-                    "Set the actual working agreement for this week. 40 hours is only a starting suggestion, not an assumed capacity.",
-                    "Configura la jornada real de esta semana. 40 horas es solo una sugerencia inicial, no una capacidad asumida.",
+                    "The default is 44 productive hours. Reduce working hours or record absences and reserve for this week.",
+                    "La base es de 44 horas productivas. Reduce la jornada o indica ausencias y reserva para esta semana.",
                   )}
                 </p>
                 {(

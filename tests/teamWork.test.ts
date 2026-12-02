@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   EMPTY_PLAN,
+  fitsWeeklyAllocation,
+  orderMatrix,
   scopeKey,
   teamPeople,
   validAllocation,
@@ -84,8 +86,9 @@ test("Capacity excludes time off and reserve; activity leaves avoid project doub
   assert.equal(over.remaining, -420);
   assert.equal(over.projects, 2);
 });
-test("Unknown and zero capacity are not treated as a fabricated 40h", () => {
-  assert.equal(workload("a", EMPTY_PLAN).ratio, null);
+test("Unconfigured weeks start at 44 hours, while zero capacity stays zero", () => {
+  assert.equal(workload("a", EMPTY_PLAN).available, 44 * 60);
+  assert.equal(workload("a", EMPTY_PLAN).ratio, 0);
   const zero = workload("a", {
     ...EMPTY_PLAN,
     allocations: [allocation],
@@ -95,6 +98,24 @@ test("Unknown and zero capacity are not treated as a fabricated 40h", () => {
   });
   assert.equal(zero.ratio, Infinity);
   assert.equal(zero.remaining, -1200);
+});
+test("the allocation guard accounts for existing work and allows reducing legacy overload", () => {
+  const plan = {
+    ...EMPTY_PLAN,
+    allocations: [{ ...allocation, id: "old", minutes: 2700 }],
+  };
+  assert.equal(fitsWeeklyAllocation(EMPTY_PLAN, "a", "", 2640), true);
+  assert.equal(fitsWeeklyAllocation(EMPTY_PLAN, "a", "", 2641), false);
+  assert.equal(fitsWeeklyAllocation(plan, "a", "", 1), false);
+  assert.equal(fitsWeeklyAllocation(plan, "a", "old", 2650), true);
+});
+test("matrix ordering places new people after saved positions without mutating source", () => {
+  const rows = [{ id: "a" }, { id: "b" }, { id: "new" }];
+  assert.deepEqual(
+    orderMatrix(rows, { order: ["b", "a"], hidden: [] }).map((row) => row.id),
+    ["b", "a", "new"],
+  );
+  assert.equal(rows[0].id, "a");
 });
 test("RACI requires one valid A and at least one R, permits R+A, rejects overlaps and removed users", () => {
   assert.ok(validRaci(raci, people));

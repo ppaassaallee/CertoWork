@@ -9,6 +9,8 @@ import {
   validCapacity,
   validRaci,
   workload,
+  WEEKLY_PRODUCTIVE_MINUTES,
+  fitsWeeklyAllocation,
   type Allocation,
   type Capacity,
   type Person,
@@ -110,7 +112,7 @@ export function useTeamPlanning({
   const over = totals.filter(
     (p) => p.remaining !== null && p.remaining < 0,
   ).length;
-  const missing = totals.filter((p) => p.available === null).length;
+  const totalAvailable = totals.reduce((n, p) => n + p.available, 0);
   const inCell = cell
     ? plan.allocations.filter(
         (a) => a.personId === cell.personId && a.projectId === cell.projectId,
@@ -255,7 +257,7 @@ export function useTeamPlanning({
         Object.values(capacityHours).some(
           (s) => !/^\d+(?:[.,]\d{1,3})?$/.test(s),
         ) ||
-        !validCapacity(next)
+        !validCapacity(next) || next.minutes > WEEKLY_PRODUCTIVE_MINUTES
       ) {
         setError("capacity");
         return;
@@ -292,6 +294,10 @@ export function useTeamPlanning({
       setError("validation");
       return;
     }
+    if (!fitsWeeklyAllocation(plan, draft.personId, draft.id, minutes)) {
+      setError("over_capacity");
+      return;
+    }
     await perform(async () => {
       const saved = await store.save(
         week,
@@ -313,10 +319,12 @@ export function useTeamPlanning({
         "Someone changed this plan. Close, refresh and try again; your change was not saved.",
         "Alguien cambió el plan. Cierra, actualiza y reintenta; tu cambio no se guardó.",
       )
+    : error === "over_capacity"
+      ? tr("This would exceed available weekly capacity, counting every project. Reduce the hours or move work to someone with room.", "Esto superaría la capacidad semanal disponible contando todos los proyectos. Reduce las horas o mueve trabajo a una persona con disponibilidad.")
     : error === "capacity"
       ? tr(
-          "Use positive hours or zero. Time off plus reserve cannot exceed working hours.",
-          "Usa horas positivas o cero. Ausencias y reserva no pueden superar las horas laborales.",
+          "Use 0–44 working hours. Time off plus reserve cannot exceed working hours.",
+          "Usa de 0 a 44 horas laborales. Las ausencias y la reserva no pueden superar las horas laborales.",
         )
       : error === "validation"
         ? tr(
@@ -342,6 +350,7 @@ export function useTeamPlanning({
   });
 
   return {
+    matrixPreferenceKey: `certo-team-layout:${workspaceId}:${userId}`,
     workspaceId,
     userId,
     people,
@@ -398,7 +407,7 @@ export function useTeamPlanning({
     totals,
     totalHours,
     over,
-    missing,
+    totalAvailable,
     inCell,
     close,
     open,
