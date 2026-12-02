@@ -12,6 +12,7 @@ import {
 import { teamStore } from "../../src/lib/team/storage";
 import { teamCoordination } from "../../src/lib/team/coordination";
 import { timeStore } from "../../src/lib/time/storage";
+import { teamBackend } from "./backendFixture";
 import {
   scopeKey,
   type Allocation,
@@ -23,6 +24,7 @@ assert.equal(
   "Only run against the named local emulator",
 );
 const week = "2026-11-30";
+const backend = teamBackend("planning-integrity");
 const apps = ["owner", "member", "viewer", "outsider"].map((uid) => {
   const app = initializeApp(
     { projectId: "demo-certo-time" },
@@ -36,7 +38,7 @@ const apps = ["owner", "member", "viewer", "outsider"].map((uid) => {
       email_verified: true,
     },
   });
-  return { app, db, store: teamStore("w", uid, uid === "owner", db) };
+  return { app, db, store: teamStore("w", uid, uid === "owner", db, backend.run(uid)) };
 });
 const [owner, member, viewer, outsider] = apps;
 const scopeId = await scopeKey("p", "public", "Implementation");
@@ -90,6 +92,7 @@ try {
     {
       ...row,
       personId: externalId,
+      minutes: 500,
       scopeId: externalScope,
       activity: "External implementation",
     },
@@ -188,7 +191,7 @@ try {
     /plan_conflict/,
   );
   // A forged client-side manager flag never confers permission to write.
-  const forged = teamStore("w", "member", true, member.db);
+  const forged = teamStore("w", "member", true, member.db, backend.run("member"));
   await assert.rejects(
     forged.capacity(week, {
       id: "member",
@@ -278,7 +281,7 @@ try {
     });
     assert.equal(response.status, 200);
   }
-  const adminStore = teamStore("w", "viewer", true, viewer.db);
+  const adminStore = teamStore("w", "viewer", true, viewer.db, backend.run("viewer"));
   await assert.rejects(
     timeStore("w", "member", viewer.db).loadWeek(
       "2026-11-24",
@@ -304,6 +307,29 @@ try {
     ["owner", "viewer", "member", "four", "five", "six"],
   );
   assert.equal((await adminStore.load(week)).allocations.length, 1);
+  const raceWeek = "2027-01-04";
+  const concurrent = async (activity: string) => {
+    const key = await scopeKey("p", "public", activity);
+    return owner.store.save(raceWeek, { ...row, activity, scopeId: key, minutes: 1800 },
+      { ...raci, id: key, activity }, ["owner", "member", "viewer"]);
+  };
+  const race = await Promise.allSettled([concurrent("Race Alpha"), concurrent("Race Beta")]);
+  const succeeded = race.filter(result => result.status === "fulfilled");
+  assert.equal(succeeded.length, 1);
+  assert.match(String(race.find(result => result.status === "rejected")?.reason), /over_capacity/);
+  assert.equal((await owner.store.load(raceWeek)).allocations.reduce((sum, row) => sum + row.minutes, 0), 1800);
+  await assert.rejects(owner.store.capacity(raceWeek, { id: "member", minutes: 1200, unavailable: 0, reserve: 0, revision: 0 }), /over_capacity/);
+  const validCap = { personId: "member", minutes: 2400, unavailable: 0, reserve: 0, revision: 1, updatedAt: serverTimestamp() };
+  await assert.rejects(setDoc(doc(owner.db, `workspaces/w/team_weeks/${raceWeek}/capacities/member`), validCap));
+  await assert.rejects(backend.run("owner", true)({ workspaceId: "w", action: "capacity", week: raceWeek,
+    value: { id: "member", minutes: 2400, unavailable: 0, reserve: 0, revision: 0 } }));
+  const legacyWeek = "2027-01-11";
+  await backend.database.doc(`workspaces/w/team_weeks/${legacyWeek}/allocations/legacy`).set({
+    ...row, id: "legacy", minutes: 2500, revision: 1,
+  });
+  assert.equal((await owner.store.load(legacyWeek)).allocations[0].minutes, 2500);
+  await assert.rejects(owner.store.capacity(legacyWeek, { id: "member", minutes: 2400, unavailable: 0, reserve: 0, revision: 0 }), /over_capacity/);
+  console.log("PASS: concurrent plans share a transactional capacity limit, reductions respect planned hours, direct writes denied");
   console.log(
     "PASS: six-participant RACI with non-owner admin, within rule evaluation/read budgets",
   );
@@ -311,6 +337,7 @@ try {
     "PASS: owner plans, members read only own allocations, viewer RACI, outsider denied, forged manager denied, atomic revisions, foreign target denied, invalid RACI denied, nonmember denied, explicit removal",
   );
 } finally {
+  await backend.close();
   for (const { db, app } of apps) {
     await terminate(db);
     await deleteApp(app);

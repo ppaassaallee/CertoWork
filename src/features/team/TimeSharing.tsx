@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { reportingToday } from "./reportingCalendar";
 import { useLocale } from "../../lib/useLocale";
 import { localize } from "../../lib/localize";
 import { NativeSelect } from "../../components/ui/NativeSelect";
@@ -10,7 +11,6 @@ import {
   type SubmittedRow,
 } from "../../lib/team/coordination";
 import {
-  civilDate,
   durationLabel,
   weekDates,
   type TimeTarget,
@@ -29,6 +29,7 @@ export function TimeSharing({
   projects,
   repository,
   readTime = timeStore,
+  purpose,
 }: {
   workspaceId: string;
   userId: string;
@@ -37,6 +38,7 @@ export function TimeSharing({
   authors: Person[];
   projects: TimeTarget[];
   repository?: ReturnType<typeof teamCoordination>;
+  purpose?: "personal" | "review";
   readTime?: (
     ..._args: [string, string]
   ) => Pick<ReturnType<typeof timeStore>, "sheets" | "loadWeek">;
@@ -48,8 +50,8 @@ export function TimeSharing({
     [workspaceId, repository],
   );
   const [mode, setMode] = useState<"send" | "inbox" | "review" | null>(null);
-  const [from, setFrom] = useState(() => weekDates(civilDate())[0]);
-  const [to, setTo] = useState(() => weekDates(civilDate())[6]);
+  const [from, setFrom] = useState(() => weekDates(reportingToday())[0]);
+  const [to, setTo] = useState(() => weekDates(reportingToday())[6]);
   const [person, setPerson] = useState("");
   const [sheet, setSheet] = useState("");
   const [sheets, setSheets] = useState<{ id: string; name: string }[]>([]);
@@ -220,30 +222,30 @@ export function TimeSharing({
       aria-label={tr("Share and review time", "Enviar y revisar horas")}
     >
       <div className="tw-toolbar">
-        <button
+        {purpose !== "review" && <button
           disabled={busy}
           type="button"
           aria-pressed={mode === "send"}
           onClick={() => open("send")}
         >
-          {tr("Send timesheet", "Enviar hoja de horas")}
-        </button>
-        <button
+          {purpose === "personal" ? tr("Send a copy", "Enviar una copia") : tr("Send timesheet", "Enviar hoja de horas")}
+        </button>}
+        {purpose !== "review" && <button
           disabled={busy}
           type="button"
           aria-pressed={mode === "inbox"}
           onClick={() => open("inbox")}
         >
           {tr("Received", "Recibidas")}
-        </button>
-        {owner && (
+        </button>}
+        {owner && purpose !== "personal" && (
           <button
             disabled={busy}
             type="button"
             aria-pressed={mode === "review"}
             onClick={() => open("review")}
           >
-            {tr("Review team hours", "Revisar horas del equipo")}
+            {purpose === "review" ? tr("Review logged hours (owner)", "Revisar horas registradas (propietario)") : tr("Review team hours", "Revisar horas del equipo")}
           </button>
         )}
         {mode && (

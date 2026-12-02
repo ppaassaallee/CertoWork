@@ -7985,7 +7985,7 @@ export function DelivereeWorkspace() {
                   : []),
                 ...(lens.kind === "timesheets" || lens.kind === "workload" ? [
                   { label: tr("Team Work", "Trabajo en equipo"), onClick: () => navigate("/team-work") },
-                  { label: lens.kind === "workload" || lens.section === "planning" ? tr("Team planning", "Planificación del equipo") : tr("Timesheets", "Hojas de horas") },
+                  { label: lens.kind === "workload" || lens.section === "planning" ? tr("Team planning", "Planificación del equipo") : lens.section === "reporting" ? tr("Team reporting", "Reportes del equipo") : tr("My time", "Mi tiempo") },
                 ] : []),
                 ...(lens.kind === "certo-run" && runAllowed ? [{ label: t("navCertoRun") }] : []),
                 ...(lens.kind === "tables" || lens.kind === "tables-dashboard" ? [{ label: activeTable?.name || tr("Tables", "Tablas") }] : []),
@@ -9429,8 +9429,8 @@ export function DelivereeWorkspace() {
                 [user.uid, { id: user.uid, name: user.displayName || tr("You", "Tú") }] as const]).values()] : undefined}
               onCreateProject={createNamedProject}
               routeNavigation
-              tab={(lens.kind === "timesheets" && lens.section === "planning") || centerView === "workload" ? "planning" : "time"}
-              onTab={tab => navigate(tab === "planning" ? "/team-work/planning" : "/team-work")} />
+              tab={centerView === "workload" ? "planning" : lens.kind === "timesheets" ? lens.section || "time" : "time"}
+              onTab={tab => navigate(tab === "time" ? "/team-work" : "/team-work/" + tab)} />
           </Suspense>
         ) : centerView === "notes" ? (
           <NotesWorkspace

@@ -29,6 +29,22 @@ test("deep-linked resolved requests open even with nothing in Inbox", async ({ p
   await expect(page.getByText("No requests here")).toBeVisible();
 });
 
+test("Spanish mobile navigation reaches Team Work and keeps browser history", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture}?locale=es#/home`);
+  await page.locator('button[aria-controls="workspace-sidebar"]').click();
+  const link = page.getByRole("link", { name: "Trabajo en equipo", exact: true });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/team-work$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/home$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/team-work$/);
+  await page.goto(`${fixture}?locale=es#/team-work/reporting`);
+  await expect(page.getByRole("heading", { name: "Route fixture: /team-work/reporting" })).toBeVisible();
+});
+
 test("request drafts stay with their request and visibility, including while sending", async ({ page }) => {
   await page.goto(`${fixture}#/requests`);
   await page.getByRole("button", { name: /Update client access/ }).click();

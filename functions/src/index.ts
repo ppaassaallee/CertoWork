@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { accountIdFor, googleProvider } from "./calendar/googleProvider";
 import type { CalEvent } from "./calendar/types";
+export { teamWorkCommand } from "./teamWork";
 
 initializeApp();
 const db = getFirestore();

@@ -848,6 +848,7 @@
     }
   ],
   "fieldOverrides": [
-    { "collectionGroup": "time_submissions", "fieldPath": "rows", "indexes": [] }
+    { "collectionGroup": "time_submissions", "fieldPath": "rows", "indexes": [] },
+    { "collectionGroup": "weekly_snapshot_parts", "fieldPath": "rows", "indexes": [] }
   ]
 }

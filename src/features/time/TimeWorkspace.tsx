@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { reportingToday } from "../team/reportingCalendar";
+import { useTeamViewPreference } from "../team/useViewPreference";
 import {
   Clock as Clock3,
   Play,
@@ -15,7 +17,6 @@ import { WorkspacePageHeader } from "../../components/ui/WorkspacePage";
 import { localize } from "../../lib/localize";
 import { useLocale } from "../../lib/useLocale";
 import {
-  civilDate,
   csvExport,
   durationLabel,
   parseDuration,
@@ -40,19 +41,20 @@ type Props = {
   person?: string;
   workspaceName?: string;
   repository?: ReturnType<typeof timeStore>;
+  weeklyTools?: ReactNode;
 };
-export default function TimeWorkspace({ workspaceId, userId, projects, items, projectId = "", repository, person, workspaceName }: Props) {
+export default function TimeWorkspace({ workspaceId, userId, projects, items, projectId = "", repository, person, workspaceName, weeklyTools }: Props) {
   const locale = useLocale();
   const tr = (en: string, es: string) => localize(locale, en, es);
   const store = useMemo(() => repository || timeStore(workspaceId, userId), [repository, workspaceId, userId]);
-  const [anchor, setAnchor] = useState(civilDate);
+  const [anchor, setAnchor] = useTeamViewPreference(workspaceId, userId, "time-week:" + projectId, reportingToday);
   const dates = weekDates(anchor);
   const first = dates[0],
     last = dates[6];
   const [rows, setRows] = useState<TimeEntry[]>([]);
   const [sheets, setSheets] = useState<TimeSheet[]>([]);
-  const [sheet, setSheet] = useState("all");
-  const [selectedProject, setSelectedProject] = useState(projectId);
+  const [sheet, setSheet] = useTeamViewPreference(workspaceId, userId, "time-sheet:" + projectId, "all");
+  const [selectedProject, setSelectedProject] = useTeamViewPreference(workspaceId, userId, "time-project:" + projectId, projectId);
   const [captureProject, setCaptureProject] = useState(projectId);
   const [cursor, setCursor] = useState<PageCursor>();
   const [more, setMore] = useState(false);
@@ -68,6 +70,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
   const [pasteText, setPasteText] = useState("");
   const [savedCount, setSavedCount] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
+  const recovering = useRef<Timer | null>(null);
   const [readingFile, setReadingFile] = useState(false);
   const fileVersion = useRef(0);
   const [sheetName, setSheetName] = useState<string | null>(null);
@@ -86,7 +89,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
   const fail = (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : "";
     setError(
-      message.includes("timer_running") ? "timer_running" : message.includes("timer_long") ? "timer_long" : "save_load",
+      message.includes("timer_changed") ? "timer_changed" : message.includes("timer_running") ? "timer_running" : message.includes("timer_long") ? "timer_long" : "save_load",
     );
   };
   const errorMessage =
@@ -100,6 +103,8 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
             "Check the highlighted lines. Use Date, Description and Duration, separated by tabs; up to 50 rows.",
             "Revisa las líneas indicadas. Usa Fecha, Descripción y Duración, separadas por tabulaciones; hasta 50 filas.",
           )
+        : error === "timer_changed"
+          ? tr("The timer changed in another tab. Refresh before retrying.", "El temporizador cambió en otra pestaña. Actualiza antes de reintentar.")
         : error === "timer_running"
           ? tr("A timer is already running. Refresh to see it.", "Ya hay un temporizador activo. Actualiza para verlo.")
           : error === "timer_long"
@@ -177,7 +182,8 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
       ...(weekday ? { weekday: "short" as const } : { month: "short" as const }),
       day: "numeric",
     }).format(new Date(`${date}T12:00:00`));
-  const blank = (date = civilDate() >= first && civilDate() <= last ? civilDate() : first): TimeEntry => ({
+  const today = reportingToday();
+  const blank = (date = today >= first && today <= last ? today : first): TimeEntry => ({
     id: "",
     workspaceId,
     userId,
@@ -190,6 +196,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
     billable: false,
   });
   const edit = (row: TimeEntry) => {
+    recovering.current = null;
     setPasteMode(false);
     setError("");
     setConfirmDelete(false);
@@ -245,7 +252,11 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
     }
     await perform(async () => {
       const value = { ...draft, id: saveKey.current, minutes };
-      await store.save(value);
+      if (recovering.current) {
+        await store.discardTimer(recovering.current, value);
+        recovering.current = null;
+        setTimer(null);
+      } else await store.save(value);
       applyLocal(value);
       setSavedCount(1);
       setDraft(null);
@@ -272,7 +283,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
   return (
     <section className="cw-time" aria-label={tr("Timesheets", "Hojas de horas")}>
       <WorkspacePageHeader
-        description={tr("Record your hours. Only you can see your timesheets.", "Registra tus horas. Solo tú puedes ver tus hojas de horas.")}
+        description={tr("Log and review your hours.", "Registra y revisa tus horas.")}
         title={projectId ? tr("Project time", "Tiempo del proyecto") : tr("My time", "Mi tiempo")}
       />
       <p className="cw-time-guide">
@@ -282,6 +293,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
         <span>→</span>
         {tr("3. Your week updates", "3. Tu semana se actualiza")}
       </p>
+      {weeklyTools}
       <div className="cw-time-capture">
         <input
           aria-label={tr("What are you working on?", "¿En qué estás trabajando?")}
@@ -302,7 +314,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
               disabled={busy}
               onClick={() =>
                 void perform(async () => {
-                  const entry = await store.stop();
+                  const entry = await store.stop(timer);
                   setTimer(null);
                   if (entry) applyLocal(entry);
                 })
@@ -378,9 +390,11 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
             <button
               disabled={busy}
               onClick={() => {
-                const { startedAtMs: _start, ...value } = timer;
+                const { startedAtMs: _start, timerId: _timerId, ...value } = timer;
                 void _start;
+                void _timerId;
                 edit({ ...value, id: "", minutes: 60 });
+                recovering.current = timer;
               }}
             >
               {tr("Recover manually", "Recuperar manualmente")}
@@ -431,7 +445,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
           >
             <ChevronRight size={17} />
           </button>
-          <button disabled={loading || busy} onClick={() => setAnchor(civilDate())}>
+          <button disabled={loading || busy} onClick={() => setAnchor(reportingToday())}>
             {tr("This week", "Esta semana")}
           </button>
         </div>
@@ -541,8 +555,8 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
         </div>
         <p>
           {tr(
-            "This view shows only your time. The workspace owner can review saved hours, and recipients can read the copies you send.",
-            "Esta vista solo muestra tus horas. El propietario del espacio puede revisar las horas guardadas y los destinatarios pueden leer las copias que envíes.",
+            "Only you can see your running timer. Your workspace owner and designated direct supervisor can review saved hours. Recipients can see only the copies you send them.",
+            "Solo tú puedes ver tu temporizador activo. El propietario del espacio y tu supervisor directo designado pueden revisar las horas guardadas. Los destinatarios solo ven las copias que les envías.",
           )}
         </p>
       </div>
@@ -566,7 +580,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
             <tr>
               <th>{tr("Activity / project / item", "Actividad / proyecto / ítem")}</th>
               {dates.map((date) => (
-                <th key={date} className={date === civilDate() ? "is-today" : ""}>
+                <th key={date} className={date === today ? "is-today" : ""}>
                   {dateLabel(date, true)}
                 </th>
               ))}
@@ -685,7 +699,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
               if (!confirmDiscard) setConfirmDiscard(true);
               else
                 void perform(async () => {
-                  await store.discardTimer();
+                  await store.discardTimer(timer);
                   setTimer(null);
                   setConfirmDiscard(false);
                 });
@@ -711,7 +725,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
         }}
         onCancel={(event) => {
           event.preventDefault();
-          close();
+          if (!busy) close();
         }}
       >
         <header>
@@ -724,7 +738,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
                   ? tr("Edit time", "Editar horas")
                   : tr("Add time", "Registrar tiempo")}
           </h2>
-          <button aria-label={tr("Close", "Cerrar")} onClick={close}>
+          <button aria-label={tr("Close", "Cerrar")} disabled={busy} onClick={close}>
             <X size={18} />
           </button>
         </header>
@@ -814,7 +828,7 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
                         setPasteText(event.target.value);
                         setError("");
                       }}
-                      placeholder={`${civilDate()}\tDesign review\t1:30`}
+                      placeholder={`${today}\tDesign review\t1:30`}
                       maxLength={100000}
                     />
                   </label>

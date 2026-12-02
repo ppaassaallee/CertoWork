@@ -6,10 +6,10 @@ import {
   where,
   limit,
   runTransaction,
-  serverTimestamp,
   type Firestore,
 } from "firebase/firestore";
 import { db } from "../firebase";
+import { callTeamWork, type TeamCommand } from "./commands";
 import {
   scopeKey,
   validAllocation,
@@ -28,6 +28,7 @@ export function teamStore(
   userId: string,
   manage: boolean,
   database: Firestore = db,
+  run: TeamCommand = callTeamWork,
 ) {
   const root = `workspaces/${workspaceId}`;
   const weekPath = (week: string) => {
@@ -106,65 +107,15 @@ export function teamStore(
         responsibility.itemId !== value.itemId
       )
         throw new Error("invalid_plan");
-      const id =
-        value.id || `${value.personId}_${scopeId}_${value.contribution}`;
-      const ref = doc(database, `${weekPath(week)}/allocations/${id}`);
-      const raciRef = doc(database, `${root}/team_raci/${scopeId}`);
-      return runTransaction(database, async (tx) => {
-        const [old, oldRaci] = await Promise.all([
-          tx.get(ref),
-          tx.get(raciRef),
-        ]);
-        if (
-          (old.data()?.revision || 0) !== value.revision ||
-          (oldRaci.data()?.revision || 0) !== responsibility.revision
-        )
-          throw new Error("plan_conflict");
-        const saved = {
-          ...value,
-          id,
-          activity: value.activity.trim(),
-          revision: value.revision + 1,
-        };
-        const { id: _id, ...data } = saved;
-        void _id;
-        const { id: _raciId, ...raciData } = responsibility;
-        void _raciId;
-        tx.set(ref, { ...data, updatedAt: serverTimestamp() });
-        tx.set(raciRef, {
-          ...raciData,
-          activity: value.activity.trim(),
-          revision: responsibility.revision + 1,
-          updatedAt: serverTimestamp(),
-        });
-        return saved;
-      });
+      return run<Allocation>({ action: "allocate", workspaceId, week, value, responsibility });
     },
     async capacity(week: string, value: Capacity) {
       if (!manage || !validCapacity(value)) throw new Error("invalid_capacity");
-      const ref = doc(database, `${weekPath(week)}/capacities/${value.id}`);
-      return runTransaction(database, async (tx) => {
-        const old = await tx.get(ref);
-        if ((old.data()?.revision || 0) !== value.revision)
-          throw new Error("plan_conflict");
-        const { id, ...data } = value;
-        tx.set(ref, {
-          ...data,
-          personId: id,
-          revision: value.revision + 1,
-          updatedAt: serverTimestamp(),
-        });
-      });
+      await run({ action: "capacity", workspaceId, week, value });
     },
     async remove(week: string, value: Allocation) {
       if (!manage) throw new Error("permission_denied");
-      const ref = doc(database, `${weekPath(week)}/allocations/${value.id}`);
-      await runTransaction(database, async (tx) => {
-        const old = await tx.get(ref);
-        if (!old.exists() || old.data().revision !== value.revision)
-          throw new Error("plan_conflict");
-        tx.delete(ref);
-      });
+      await run({ action: "remove", workspaceId, week, id: value.id, revision: value.revision });
     },
   };
 }

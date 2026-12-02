@@ -583,6 +583,11 @@
   gap: 8px 16px;
 }
 .tw-reporting-header p { margin: 4px 0 0; color: var(--text-muted); }
+.tw-reporting-header h1 { margin-block: 8px; font-size: 1.55rem; }
+.tw-reporting-attention { margin-block: 10px; padding: 10px 12px; border-inline-start: 3px solid var(--accent-hover); background: var(--surface-0); }
+.tw-reporting-attention p { margin: 4px 0; }
+.cw-time > .tw-sharing { padding-inline: 0; margin-block-end: 10px; }
+.tw-legacy-receipt { display: block; margin-block-start: 3px; color: var(--text-muted); }
 .tw-reporting button { min-height: 34px; }
 .tw-reporting-header > button, .tw-week-checklist button, .tw-reporting-print > button {
   cursor: pointer;

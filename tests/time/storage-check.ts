@@ -26,15 +26,16 @@ const base = {
 };
 try {
   const running = await store.timer();
-  if (running) await store.discardTimer();
+  if (running) await store.discardTimer(running);
   const started = await Promise.allSettled([store.start(base), store.start(base)]);
   assert.equal(
     started.filter((result) => result.status === "fulfilled").length,
     1,
     "exactly one concurrent timer can start",
   );
-  assert.ok(await store.timer());
-  const stopped = await Promise.all([store.stop(), store.stop()]);
+  const current = await store.timer();
+  assert.ok(current);
+  const stopped = await Promise.all([store.stop(current), store.stop(current)]);
   assert.equal(stopped.filter(Boolean).length, 1, "two stops create one entry");
   assert.equal(await store.timer(), null);
   const dates = weekDates(civilDate());
@@ -42,6 +43,15 @@ try {
   const created = page.rows.filter((row) => row.description === base.description);
   assert.ok(created.length >= 1);
   assert.equal(created[created.length - 1].minutes, 1);
+  const old = await store.start(base);
+  await store.discardTimer(old);
+  const replacement = await store.start({ ...base, description: "Current recovery timer" });
+  await assert.rejects(store.discardTimer(old), /timer_changed/);
+  await assert.rejects(store.stop(old), /timer_changed/);
+  assert.equal((await store.timer())?.timerId, replacement.timerId);
+  await store.discardTimer(replacement, { ...base, id: "recovered-once", minutes: 75 });
+  assert.equal(await store.timer(), null);
+  assert.equal((await store.loadWeek(dates[0], dates[6])).rows.find(row => row.id === "recovered-once")?.minutes, 75);
   const id = await store.addSheet("Integration sheet");
   assert.ok((await store.sheets()).some((row) => row.id === id));
   await store.save({

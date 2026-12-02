@@ -19,12 +19,14 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { db } from "../firebase";
-import { civilDate, validEntry, type TimeEntry, type TimeSheet } from "../../features/time/model";
+import { validEntry, type TimeEntry, type TimeSheet } from "../../features/time/model";
+import { reportingToday } from "../../features/team/reportingCalendar";
 
 export const TIME_PAGE_SIZE = 100;
 export type PageCursor = QueryDocumentSnapshot<DocumentData>;
 const root = (workspaceId: string, userId: string) => `workspaces/${workspaceId}/time_users/${userId}`;
-export type Timer = Omit<TimeEntry, "id" | "minutes"> & { startedAtMs: number };
+export type Timer = Omit<TimeEntry, "id" | "minutes"> & { startedAtMs: number; timerId?: string };
+const sameTimer = (a: Timer, b: Timer) => a.timerId || b.timerId ? Boolean(a.timerId && a.timerId === b.timerId) : a.startedAtMs === b.startedAtMs;
 export function timeStore(workspaceId: string, userId: string, database: Firestore = db) {
   const path = root(workspaceId, userId);
   const entries = collection(database, `${path}/entries`);
@@ -100,8 +102,9 @@ export function timeStore(workspaceId: string, userId: string, database: Firesto
     async start(value: Omit<TimeEntry, "id" | "minutes">): Promise<Timer> {
       const timer: Timer = {
         ...value,
-        date: civilDate(),
+        date: reportingToday(),
         startedAtMs: Date.now(),
+        timerId: crypto.randomUUID(),
       };
       await runTransaction(database, async (tx) => {
         if ((await tx.get(state)).exists()) throw new Error("timer_running");
@@ -109,13 +112,16 @@ export function timeStore(workspaceId: string, userId: string, database: Firesto
       });
       return timer;
     },
-    async stop() {
+    async stop(expected: Timer) {
       // Atomic stop: retries / two tabs cannot create duplicate entries.
       const ref = doc(entries);
       return runTransaction(database, async (tx) => {
         const value = await tx.get(state);
         if (!value.exists()) return null;
-        const { startedAtMs, ...timer } = value.data() as Timer;
+        const current = value.data() as Timer;
+        if (!sameTimer(current, expected)) throw new Error("timer_changed");
+        const { startedAtMs, timerId: _timerId, ...timer } = current;
+        void _timerId;
         const minutes = Math.max(1, Math.ceil((Date.now() - startedAtMs) / 60000));
         // Long timers require explicit recovery, never silently clamp or discard time.
         if (minutes > 1440) throw new Error("timer_long");
@@ -124,8 +130,18 @@ export function timeStore(workspaceId: string, userId: string, database: Firesto
         return { ...timer, minutes, id: ref.id } as TimeEntry;
       });
     },
-    async discardTimer() {
-      await deleteDoc(state);
+    async discardTimer(expected: Timer, recovered?: TimeEntry) {
+      if (recovered && (!recovered.id || !validEntry(recovered) || recovered.userId !== userId || recovered.workspaceId !== workspaceId))
+        throw new Error("invalid_entry");
+      await runTransaction(database, async tx => {
+        const current = await tx.get(state);
+        if (!current.exists() || !sameTimer(current.data() as Timer, expected)) throw new Error("timer_changed");
+        if (recovered) {
+          const { id, ...data } = recovered;
+          tx.set(doc(entries, id), { ...data, updatedAt: serverTimestamp() });
+        }
+        tx.delete(state);
+      });
     },
   };
 }

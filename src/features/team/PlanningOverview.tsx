@@ -129,6 +129,7 @@ export function PlanningOverview(props: PlanningView) {
         <label>
           {tr("Project", "Proyecto")}
           <NativeSelect
+            aria-label={tr("Project filter", "Filtro de proyecto")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >

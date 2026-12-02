@@ -42,6 +42,7 @@ const raci: Raci = {
   revision: 0,
 };
 test("Team Work keeps legacy timesheets and adds planning routes", () => {
+  assert.deepEqual(resolveDelivereeLens("/team-work/reporting"), { kind: "timesheets", section: "reporting" });
   for (const route of ["/timesheets", "/team-work", "/team-work/planning"])
     assert.equal(resolveDelivereeLens(route).kind, "timesheets");
   assert.equal(resolveDelivereeLens("/workload").kind, "workload");
