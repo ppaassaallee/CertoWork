@@ -994,7 +994,7 @@ service cloud.firestore {
     }
 
     // Personal timesheets are nested under a tenant and an authenticated author.
-    // Membership never grants access to another person's entries or timer.
+    // Only the workspace owner may review other authors' saved hours, never timers.
     function ownTime(workspaceId, userId) {
       return isSignedIn() && request.auth.uid == userId && isWorkspaceParticipant(workspaceId);
     }
@@ -1023,14 +1023,16 @@ service cloud.firestore {
         && data.billable is bool;
     }
     match /workspaces/{workspaceId}/time_users/{userId}/sheets/{sheetId} {
-      allow read, delete: if ownTime(workspaceId, userId);
+      allow read: if ownTime(workspaceId, userId) || isWorkspaceOwner(workspaceId);
+      allow delete: if ownTime(workspaceId, userId);
       allow create, update: if ownTime(workspaceId, userId)
         && incoming().keys().hasOnly(['name', 'createdAt'])
         && incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 80
         && incoming().createdAt is timestamp;
     }
     match /workspaces/{workspaceId}/time_users/{userId}/entries/{entryId} {
-      allow read, delete: if ownTime(workspaceId, userId);
+      allow read: if ownTime(workspaceId, userId) || isWorkspaceOwner(workspaceId);
+      allow delete: if ownTime(workspaceId, userId);
       allow create, update: if ownTime(workspaceId, userId)
         && incoming().keys().hasOnly(['workspaceId', 'userId', 'sheetId', 'projectId', 'itemId', 'description', 'date', 'minutes', 'billable', 'updatedAt'])
         && validTimeTarget(incoming(), workspaceId, userId)
@@ -1047,10 +1049,35 @@ service cloud.firestore {
 
     // Team Work planning: managers plan; members can only query their own allocations.
     // This never expands personal timesheet, project, or private-item visibility.
-    function activePlanningPerson(workspaceId, uid) {
+    function joinedTimeRecipient(workspaceId, uid) {
       return uid is string && (get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == uid
         || (exists(/databases/$(database)/documents/workspace_members/$(workspaceId + '_' + uid))
           && isJoinedMemberStatus(get(/databases/$(database)/documents/workspace_members/$(workspaceId + '_' + uid)).data.status)));
+    }
+    function activePlanningPerson(workspaceId, uid) {
+      return uid is string && (uid.matches('^external_[a-f0-9]{32}$')
+        ? exists(/databases/$(database)/documents/workspaces/$(workspaceId)/planning_people/$(uid))
+        : joinedTimeRecipient(workspaceId, uid));
+    }
+    match /workspaces/{workspaceId}/planning_people/{id} {
+      allow read: if isWorkspaceAdmin(workspaceId);
+      allow create: if isWorkspaceAdmin(workspaceId) && id.matches('^external_[a-f0-9]{32}$')
+        && incoming().keys().hasOnly(['name', 'createdAt'])
+        && incoming().name is string && incoming().name.size() <= 100
+        && incoming().name.matches('.*\\S.*') && incoming().createdAt == request.time;
+    }
+    match /workspaces/{workspaceId}/time_submissions/{id} {
+      allow read: if isWorkspaceParticipant(workspaceId)
+        && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+      allow create: if isWorkspaceParticipant(workspaceId)
+        && incoming().keys().hasOnly(['senderId', 'recipientId', 'from', 'to', 'rows', 'createdAt'])
+        && incoming().senderId == request.auth.uid
+        && incoming().recipientId != request.auth.uid && joinedTimeRecipient(workspaceId, incoming().recipientId)
+        && incoming().from is string && incoming().to is string
+        && incoming().from.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && incoming().to.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && incoming().rows is list && incoming().rows.size() > 0 && incoming().rows.size() <= 50
+        && incoming().createdAt == request.time;
     }
     function planningTarget(data, workspaceId) {
       return data.projectId is string && data.itemId is string

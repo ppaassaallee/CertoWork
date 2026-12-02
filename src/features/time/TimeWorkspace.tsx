@@ -541,8 +541,8 @@ export default function TimeWorkspace({ workspaceId, userId, projects, items, pr
         </div>
         <p>
           {tr(
-            "Only your time is shown. Entries never grant access to projects or private items.",
-            "Solo se muestran tus horas. Los registros no conceden acceso a proyectos ni ítems privados.",
+            "This view shows only your time. The workspace owner can review saved hours, and recipients can read the copies you send.",
+            "Esta vista solo muestra tus horas. El propietario del espacio puede revisar las horas guardadas y los destinatarios pueden leer las copias que envíes.",
           )}
         </p>
       </div>

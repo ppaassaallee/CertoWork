@@ -1,4 +1,49 @@
 import { test, expect, type Page } from "@playwright/test";
+
+test("send requires preview and explicit confirmation; only owners see team review", async ({
+  page,
+}) => {
+  await page.goto("/tests/team/harness.html?sharing");
+  await page
+    .getByRole("button", { name: "Send timesheet", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Preview hours" }),
+  ).toBeDisabled();
+  await page.getByRole("combobox", { name: "Recipient" }).selectOption("ben");
+  await page.getByRole("button", { name: "Preview hours" }).click();
+  await expect(page.getByText("ana fixture work")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm and send" }).click();
+  await expect(page.getByText("Timesheet sent to Received.")).toBeVisible();
+  await page.getByRole("button", { name: "Review team hours" }).click();
+  await page.getByRole("combobox", { name: "Person" }).selectOption("ben");
+  await page.getByRole("button", { name: "Preview hours" }).click();
+  await expect(page.getByText("ben fixture work")).toBeVisible();
+  await page.goto("/tests/team/harness.html?sharing&member");
+  await expect(
+    page.getByRole("button", { name: "Review team hours" }),
+  ).toHaveCount(0);
+});
+
+test("an external person and a new project become plannable without leaving the matrix", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Add external person" }).click();
+  await page
+    .getByRole("textbox", { name: "Person’s name" })
+    .fill("Outside Designer");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(
+    page.getByRole("rowheader", { name: /Outside Designer/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByRole("textbox", { name: "Project name" }).fill("Launch Prep");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Outside Designer · Launch Prep:/ })
+    .click();
+  await expect(page.getByRole("dialog").getByText("Launch Prep")).toBeVisible();
+});
 test.beforeEach(async ({ page }) => {
   await page.route(/https:\/\/.*(googleapis|firebaseio)\.com/, (route) =>
     route.abort(),

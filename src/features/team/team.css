@@ -570,3 +570,8 @@
     transition: width 0.2s ease;
   }
 }
+.tw-sharing { padding: 12px clamp(12px, 3vw, 28px); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.tw-sharing .tw-toolbar { margin-block: 4px; flex-wrap: wrap; }
+.tw-sharing button[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
+.tw-sharing details { margin-block: 8px; }
+.tw-sharing summary { cursor: pointer; padding-block: 8px; }
