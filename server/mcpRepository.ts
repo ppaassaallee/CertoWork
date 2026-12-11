@@ -126,12 +126,28 @@ export function createMcpRepository(db: {
       }
       return { categories, members };
     },
-    listProjects(workspaceId: string) {
-      return queryEqual("projects", "workspaceId", workspaceId, 200);
+    listProjects(workspaceId: string, limit = 200) {
+      return queryEqual("projects", "workspaceId", workspaceId, limit);
     },
     async getProject(projectId: string) {
       const snap = await db.collection("projects").doc(projectId).get();
       return snap.exists ? asRecord(snap.id, snap.data()) : null;
+    },
+    async createProject(project: { id: string } & Record<string, unknown>, audit: { id: string } & Record<string, unknown>) {
+      if (!db.runTransaction) throw new McpError("unavailable", "Atomic project storage is unavailable.", 503);
+      const { id, ...data } = project;
+      const { id: auditId, ...event } = audit;
+      try {
+        return await db.runTransaction(async tx => {
+          const ref = db.collection("projects").doc(id);
+          if ((await tx.get(ref)).exists) return false;
+          tx.create(ref, stamp(data));
+          tx.create(db.collection(AUDITS).doc(auditId), event);
+          return true;
+        });
+      } catch {
+        throw new McpError("unavailable", "Project creation could not be confirmed. Retry with the same title.", 503);
+      }
     },
     async saveCategory(record: { id: string } & Record<string, unknown>) {
       const { id, ...data } = record;

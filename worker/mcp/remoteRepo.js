@@ -6,6 +6,7 @@ import {
   firestoreRunQuery,
   firestoreUpsertDocument,
   firestoreRunTransaction,
+  firestoreCommitCreates,
 } from "../firestoreAdmin.js";
 
 const TOKENS = "mcp_api_tokens";
@@ -123,11 +124,23 @@ export function createWorkerMcpRepo(env) {
       }
       return { categories, members };
     },
-    listProjects(workspaceId) {
-      return queryEqual(env, "projects", "workspaceId", workspaceId, 200);
+    listProjects(workspaceId, limit = 200) {
+      return queryEqual(env, "projects", "workspaceId", workspaceId, limit);
     },
     getProject(projectId) {
       return firestoreGetDocument(env, "projects", projectId);
+    },
+    async createProject(project, audit) {
+      const { id, ...data } = project;
+      const { id: auditId, ...event } = audit;
+      try {
+        return await firestoreCommitCreates(env, [
+          { collection: "projects", id, data: stamp(data) },
+          { collection: AUDITS, id: auditId, data: event },
+        ]);
+      } catch {
+        throw new McpError("unavailable", "Project creation could not be confirmed. Retry with the same title.", 503);
+      }
     },
     async saveCategory(record) {
       const { id, ...data } = record;
