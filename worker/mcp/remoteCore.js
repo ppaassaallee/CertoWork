@@ -185,15 +185,18 @@ function resolveStatus(raw, fallback) {
   return key;
 }
 
-function resolveDue(raw) {
+function resolveDue(raw, field = "due_date") {
   if (raw == null || text(raw) === "") return null;
   const value = text(raw);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) {
-    throw new McpError("invalid_due_date", "due_date must be YYYY-MM-DD or an ISO 8601 date.", 400);
+  const date = Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : "";
+  if (!date || (/^\d{4}-\d{2}-\d{2}$/.test(value) && date !== value)
+      || (field === "start_date" && !/^\d{4}-\d{2}-\d{2}$/.test(value))) {
+    throw new McpError(`invalid_${field}`, field === "start_date"
+      ? "start_date must be a valid YYYY-MM-DD date."
+      : "due_date must be YYYY-MM-DD or an ISO 8601 date.", 400);
   }
-  return new Date(parsed).toISOString().slice(0, 10);
+  return date;
 }
 
 function dueIso(value) {
@@ -454,17 +457,17 @@ async function requireItem(repo, workspaceId, itemId) {
 }
 
 async function loadCatalog(repo, workspaceId, userId) {
-  const loaded = await repo.loadCatalog(workspaceId, userId);
+  const [loaded, workspace, projects] = await Promise.all([
+    repo.loadCatalog(workspaceId, userId),
+    repo.getWorkspace(workspaceId),
+    typeof repo.listProjects === "function" ? repo.listProjects(workspaceId) : [],
+  ]);
   const catalog = buildCatalog(loaded?.categories || [], loaded?.members || []);
-  const workspace = await repo.getWorkspace(workspaceId);
   catalog.workspaceId = workspaceId;
   catalog.workspaceName = workspace?.name || workspaceId;
-  if (typeof repo.listProjects === "function") {
-    const projects = await repo.listProjects(workspaceId);
-    catalog.projects = (projects || [])
-      .filter((row) => text(row.workspaceId || workspaceId) === workspaceId)
-      .map((row) => ({ id: row.id, name: text(row.name || row.title) || row.id }));
-  }
+  catalog.projects = (projects || [])
+    .filter((row) => text(row.workspaceId || workspaceId) === workspaceId)
+    .map((row) => ({ id: row.id, name: text(row.name || row.title) || row.id }));
   return catalog;
 }
 
@@ -663,7 +666,7 @@ function publicItem(item, catalog, items) {
   };
 }
 
-async function persist(repo, token, before, next, summary, action, now) {
+function prepareWrite(token, before, next, summary, action, now) {
   const textSummary = summary || changeText(before || {}, next);
   const entry = auditEntry(token, textSummary, comparable(before || {}), comparable(next), now);
   const history = Array.isArray(before?.statusHistory) ? before.statusHistory : [];
@@ -671,8 +674,7 @@ async function persist(repo, token, before, next, summary, action, now) {
   next.updatedAt = new Date(now).toISOString();
   if (!next.createdAt) next.createdAt = next.updatedAt;
   next.updatedBy = token.userId;
-  await repo.saveItem(defined(next));
-  await repo.writeAudit({
+  return {
     id: createId("aud"),
     action,
     tokenId: token.id,
@@ -683,7 +685,20 @@ async function persist(repo, token, before, next, summary, action, now) {
     at: next.updatedAt,
     before: entry.before,
     after: entry.after,
+  };
+}
+
+async function persist(repo, token, before, next, summary, action, now) {
+  const event = prepareWrite(token, before, next, summary, action, now);
+  await repo.saveItem(defined(next));
+  const audit = Promise.resolve().then(() => repo.writeAudit(event)).catch(() => {
+    console.error(JSON.stringify({
+      event: "certo_mcp_audit", tool: action, workspace_id: next.workspaceId,
+      result: "error", error_message: "Separate audit write failed; item history was saved.",
+    }));
   });
+  if (typeof repo.defer === "function") repo.defer(audit);
+  else await audit;
   return next;
 }
 
@@ -786,8 +801,10 @@ async function listWorkspaces(repo, token) {
 
 async function listItems(repo, token, args, now) {
   const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
-  const catalog = await loadCatalog(repo, workspaceId, token.userId);
-  const items = await workspaceItems(repo, workspaceId);
+  const [catalog, items] = await Promise.all([
+    loadCatalog(repo, workspaceId, token.userId),
+    workspaceItems(repo, workspaceId),
+  ]);
   const typeFilter = arg(args, "type") ? resolveType(args.type) : "";
   const filtered = items.filter((item) => matchesFilters(item, args, catalog, typeFilter, now));
   const paged = page(filtered, args);
@@ -897,7 +914,14 @@ function applyFieldPatch(item, token, catalog, args) {
     item.categoryIds = tags.map((tag) => tag.id).filter(Boolean);
   }
   if (args.due_date != null) item.dueDate = resolveDue(args.due_date);
-  if (args.start_date != null) item.startDate = resolveDue(args.start_date);
+  if (args.start_date != null) item.startDate = resolveDue(args.start_date, "start_date");
+  if (args.start_date != null || args.due_date != null) {
+    const start = dueIso(item.startDate);
+    const end = dueIso(item.dueDate);
+    if (start && end && start.slice(0, 10) > end.slice(0, 10)) {
+      throw new McpError("invalid_date_range", "start_date must be on or before due_date.", 400);
+    }
+  }
   if (args.priority != null) item.priority = resolvePriority(args.priority);
   if (args.status != null) item.status = resolveStatus(args.status, item.status || "backlog");
   if (args.external_id != null) item.externalId = text(args.external_id) || null;
@@ -939,12 +963,25 @@ async function findExternal(items, externalId) {
   return items.find((item) => text(item.externalId) === key) || null;
 }
 
-async function createItem(repo, token, args, now) {
+function mutationSummary(item, created) {
+  return {
+    id: item.id,
+    external_id: item.externalId || null,
+    type: kindOf(item) || null,
+    title: item.title || "",
+    status: item.status || "",
+    parent_id: item.parentId || null,
+    created,
+  };
+}
+
+async function createItem(repo, token, args, now, action = "create_item") {
   requireWrite(token);
   const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
-  const items = await workspaceItems(repo, workspaceId);
+  const items = (args.verbose === true || text(args.external_id)) ? await workspaceItems(repo, workspaceId) : [];
   const existing = await findExternal(items, args.external_id);
   if (existing && !isDeleted(existing)) {
+    if (args.verbose !== true) return mutationSummary(existing, false);
     const catalog = await loadCatalog(repo, workspaceId, token.userId);
     return { created: false, item: publicItem(existing, catalog, items) };
   }
@@ -960,10 +997,11 @@ async function createItem(repo, token, args, now) {
   if (!title || title.length > 500) {
     throw new McpError("invalid_title", "Title is required and must be 500 characters or less.", 400);
   }
-  const catalog = await loadCatalog(repo, workspaceId, token.userId);
-  let parent = null;
-  if (arg(args, "parent_id")) {
-    parent = await requireItem(repo, workspaceId, args.parent_id);
+  const [catalog, parent] = await Promise.all([
+    loadCatalog(repo, workspaceId, token.userId),
+    arg(args, "parent_id") ? requireItem(repo, workspaceId, args.parent_id) : null,
+  ]);
+  if (parent) {
     assertNoCycle(items, "", parent.id);
     assertParentLink(type, parent);
   } else if (type === "epic") {
@@ -1001,7 +1039,8 @@ async function createItem(repo, token, args, now) {
   item.workItemType = type;
   item.itemType = type;
   item.type = type;
-  const saved = await persist(repo, token, {}, item, `Created ${type}`, "create_item", now);
+  const saved = await persist(repo, token, {}, item, `Created ${type}`, action, now);
+  if (args.verbose !== true) return mutationSummary(saved, true);
   return { created: true, item: publicItem(saved, catalog, [...items, saved]) };
 }
 
@@ -1010,7 +1049,7 @@ async function updateItem(repo, token, args, now) {
   const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
   const current = await requireItem(repo, workspaceId, args.item_id);
   if (isDeleted(current)) throw new McpError("deleted", "This item is in the trash.", 409);
-  const items = await workspaceItems(repo, workspaceId);
+  const items = (args.verbose === true || text(args.external_id)) ? await workspaceItems(repo, workspaceId) : [];
   if (args.external_id != null && text(args.external_id)) {
     const clash = items.find((item) => item.id !== current.id && text(item.externalId) === text(args.external_id));
     if (clash) throw new McpError("external_id_taken", "That external_id is already used in this workspace.", 409);
@@ -1019,6 +1058,7 @@ async function updateItem(repo, token, args, now) {
   const next = { ...current };
   applyFieldPatch(next, token, catalog, args);
   const saved = await persist(repo, token, current, next, "", "update_item", now);
+  if (args.verbose !== true) return mutationSummary(saved, false);
   return { item: publicItem(saved, catalog, items.map((item) => (item.id === saved.id ? saved : item))) };
 }
 
@@ -1185,21 +1225,37 @@ async function bulkUpdate(repo, token, args, now) {
   if (entries.length > BULK_LIMIT) {
     throw new McpError("bulk_too_large", `Bulk update accepts at most ${BULK_LIMIT} items.`, 400);
   }
-  const ids = entries.map((entry) => text(entry?.item_id));
+  const ids = entries.map((entry, index) => {
+    const canonical = text(entry?.item_id);
+    const alias = text(entry?.id);
+    const row = `items[${index}]`;
+    if (!canonical && !alias) throw new McpError("item_required", `${row}: item_id is required.`, 400);
+    if (canonical && alias && canonical !== alias) {
+      throw new McpError("conflicting_item_id", `${row}: id and item_id must match.`, 400);
+    }
+    return canonical || alias;
+  });
   if (new Set(ids).size !== ids.length) {
     throw new McpError("duplicate_item", "Each item_id can appear only once in a bulk update.", 400);
   }
-  const catalog = await loadCatalog(repo, workspaceId, token.userId);
-  const items = await workspaceItems(repo, workspaceId);
   const plans = [];
-  for (const entry of entries) {
+  const [catalog, rows] = await Promise.all([
+    loadCatalog(repo, workspaceId, token.userId),
+    workspaceItems(repo, workspaceId),
+  ]);
+  const listed = new Map(rows.map(item => [item.id, item]));
+  const currentById = new Map();
+  for (const [index, entry] of entries.entries()) {
+    const id = ids[index];
     try {
-      const current = await requireItem(repo, workspaceId, entry?.item_id);
+      const current = listed.get(id) || await requireItem(repo, workspaceId, id);
       if (isDeleted(current)) throw new McpError("deleted", "This item is in the trash.", 409);
-      plans.push(planUpdate(current, token, catalog, entry || {}));
+      currentById.set(id, current);
+      plans.push(planUpdate(current, token, catalog, entry));
     } catch (error) {
+      if (!(error instanceof McpError) || error.status >= 500) throw error;
       plans.push({
-        item_id: text(entry?.item_id),
+        item_id: id,
         ok: false,
         code: error.code || "tool_error",
         message: error.message,
@@ -1212,17 +1268,24 @@ async function bulkUpdate(repo, token, args, now) {
       dry_run: dryRun,
       applied: false,
       results: plans.map((plan) => {
+        if (args.verbose !== true) return plan.ok ? mutationSummary(plan.next, false) : plan;
         const copy = { ...plan };
         delete copy.next;
         return copy;
       }),
     };
   }
-  const savedIds = [];
-  for (const plan of plans) {
-    const current = items.find((item) => item.id === plan.item_id);
-    await persist(repo, token, current, plan.next, "", "bulk_update", now);
-    savedIds.push(plan.item_id);
+  const savedIds = plans.map(plan => plan.item_id);
+  if (typeof repo.saveBulkItems === "function") {
+    const audits = plans.map(plan => prepareWrite(token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now));
+    await repo.saveBulkItems(plans.map(plan => defined(plan.next)), audits);
+  } else {
+    for (const plan of plans) {
+      await persist(repo, token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now);
+    }
+  }
+  if (args.verbose !== true) {
+    return { dry_run: false, applied: true, results: plans.map(plan => mutationSummary(plan.next, false)) };
   }
   return {
     dry_run: false,
@@ -1431,7 +1494,7 @@ async function restoreItem(repo, token, args, now) {
 async function addSubtask(repo, token, args, now) {
   const parentId = arg(args, "parent_id") || arg(args, "item_id");
   if (!parentId) throw new McpError("item_required", "parent_id is required.", 400);
-  return createItem(repo, token, { ...args, type: "subtask", parent_id: parentId }, now);
+  return createItem(repo, token, { ...args, type: "subtask", parent_id: parentId }, now, "add_subtask");
 }
 
 async function updateSubtask(repo, token, args, now) {
@@ -1441,7 +1504,7 @@ async function updateSubtask(repo, token, args, now) {
   if (kindOf(current) !== "subtask") {
     throw new McpError("invalid_type", "That item is not a Sub Task. Use update_item for other types.", 400);
   }
-  return updateItem(repo, token, { ...args, item_id: current.id }, now);
+  return updateItem(repo, token, { ...args, item_id: current.id, verbose: true }, now);
 }
 
 async function deleteSubtask(repo, token, args, now) {
@@ -1880,6 +1943,22 @@ const TOOL_RUNNERS = {
 const workspaceProp = {
   workspace_id: { type: "string", description: "Workspace this call is allowed to touch. Required. Never inferred." },
 };
+const verboseProp = { type: "boolean", default: false, description: "Return the legacy full response instead of a compact result." };
+const startDateProp = { type: "string", format: "date", description: "Start date (YYYY-MM-DD), on or before due_date." };
+const commonItemProps = {
+  title: { type: "string" },
+  description: { type: "string" },
+  client: { type: "string" },
+  delivery: { type: "string" },
+  tags: { type: "array", items: { type: "string" } },
+  start_date: startDateProp,
+  due_date: { type: "string" },
+  priority: {},
+  status: { type: "string" },
+  project_id: { type: "string" },
+  external_id: { type: "string", description: "Source id. A live item with the same external_id in this workspace is returned instead of creating another." },
+  assignee: { type: "string" },
+};
 
 function schema(properties, required) {
   return { type: "object", properties, required, additionalProperties: false };
@@ -1938,24 +2017,15 @@ export const MCP_TOOLS = [
   },
   {
     name: "create_item",
-    description: "Create an item. external_id is idempotent inside the workspace. Assignee changes require the assign permission.",
+    description: "Create an item with optional start_date (YYYY-MM-DD) and due_date. external_id is idempotent inside the workspace. Assignee changes require assign. Returns a compact result by default.",
     inputSchema: schema({
       ...workspaceProp,
       type: { type: "string", enum: ITEM_TYPES },
-      title: { type: "string" },
+      ...commonItemProps,
       parent_id: { type: "string" },
-      description: { type: "string" },
-      client: { type: "string" },
-      delivery: { type: "string" },
-      tags: { type: "array", items: { type: "string" } },
-      due_date: { type: "string" },
-      priority: {},
-      status: { type: "string" },
       project: { type: "string" },
-      project_id: { type: "string" },
       product_phase: { type: "string", enum: PRODUCT_PHASES },
-      external_id: { type: "string", description: "Source id. A live item with the same external_id in this workspace is returned instead of creating another." },
-      assignee: { type: "string" },
+      verbose: verboseProp,
     }, ["workspace_id", "type", "title"]),
   },
   {
@@ -1978,6 +2048,7 @@ export const MCP_TOOLS = [
       product_phase: { type: "string", enum: PRODUCT_PHASES },
       external_id: { type: "string" },
       assignee: { type: "string" },
+      verbose: verboseProp,
     }, ["workspace_id", "item_id"]),
   },
   {
@@ -2019,10 +2090,11 @@ export const MCP_TOOLS = [
   },
   {
     name: "bulk_update",
-    description: "Update up to 200 items. dry_run returns the diff and writes nothing. Any invalid row writes nothing.",
+    description: "Update up to 200 items. Each row needs item_id (id is an alias). dry_run writes nothing; use verbose for diffs. Any invalid row writes nothing.",
     inputSchema: schema({
       ...workspaceProp,
       dry_run: { type: "boolean" },
+      verbose: verboseProp,
       items: { type: "array", items: { type: "object" } },
     }, ["workspace_id", "items"]),
   },
@@ -2072,14 +2144,12 @@ export const MCP_TOOLS = [
   },
   {
     name: "add_subtask",
-    description: "Create a Sub Task under a PBI, story, or task. This is a child item, not a checklist line.",
+    description: "Create a Sub Task under a PBI, story, or task. Uses the same fields and external_id idempotency as create_item. This is a child item, not a checklist line.",
     inputSchema: schema({
       ...workspaceProp,
       parent_id: { type: "string" },
-      title: { type: "string" },
-      description: { type: "string" },
-      due_date: { type: "string" },
-      status: { type: "string" },
+      ...commonItemProps,
+      verbose: verboseProp,
     }, ["workspace_id", "parent_id", "title"]),
   },
   {
@@ -2209,7 +2279,7 @@ export async function executeTool(repo, token, name, args, now = Date.now()) {
     if (["create_item","update_item","add_comment"].includes(name)) return mutateRunItem(repo,token,name,args||{},now);
     throw new McpError("run_tool_unavailable", "This private Run delegation cannot use that tool. Call get_readiness for missing capabilities.",403);
   }
-  const run = TOOL_RUNNERS[name];
+  const run = Object.hasOwn(TOOL_RUNNERS, name) ? TOOL_RUNNERS[name] : undefined;
   if (!run) throw new McpError("unknown_tool", `Unknown tool: ${name}`, 404);
   if (name !== "list_workspaces") {
     await requireWorkspace(repo, token, args?.workspace_id);
@@ -2286,6 +2356,37 @@ function pack(status, payload, accept, extra = {}) {
   return { status, headers, body: JSON.stringify(payload) };
 }
 
+function requestFailure(error) {
+  if (error instanceof McpError) return { code: error.code, message: error.message, status: error.status };
+  if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500
+      && typeof error.code === "string" && typeof error.message === "string") {
+    return { code: error.code, message: error.message, status: error.status };
+  }
+  if (error?.name === "TimeoutError" || error?.name === "AbortError" || [429, 502, 503, 504].includes(error?.upstreamStatus)) {
+    return { code: "storage_unavailable", message: "Certo storage is temporarily unavailable. Retry shortly.", status: 503 };
+  }
+  return { code: "internal", message: "Certo could not complete the request. Check the item before retrying a write.", status: 500 };
+}
+
+function logTool({ name, args, token, started, failure }) {
+  const known = MCP_TOOLS.some(tool => tool.name === name)
+    || RUN_TOOL_NAMES.includes(name) || RUN_WORKFLOW_NAMES.includes(name) || name === "get_readiness";
+  const workspace = args?.workspace_id;
+  const workspaceId = typeof workspace === "string" && /^[\w-]{1,128}$/.test(workspace)
+    && !workspace.startsWith("cw_mcp_") && token?.workspaceIds?.includes(workspace) ? workspace : null;
+  // Never send raw exception messages: validation and upstream errors can echo input.
+  const code = failure ? String(failure.code || "internal") : null;
+  const safeCode = code && /^[a-z_]{1,50}$/.test(code) ? code : failure ? "internal" : null;
+  const errorMessage = !failure ? null : failure.status >= 500 ? "Tool or storage request failed."
+    : failure.status === 429 ? "Token rate limit reached." : "Tool request rejected.";
+  console.info(JSON.stringify({
+    event: "certo_mcp_tool", tool: known ? name : "unknown", workspace_id: workspaceId,
+    duration_ms: Math.max(0, Math.round(performance.now() - started)),
+    result: failure ? "error" : "ok", error_code: safeCode, error_message: errorMessage,
+    status: failure?.status || 200,
+  }));
+}
+
 async function dispatchMethod(repo, token, message, now) {
   const method = message.method;
   if (method === "initialize") {
@@ -2297,7 +2398,7 @@ async function dispatchMethod(repo, token, message, now) {
       protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "Certo Work", version: "1.0.0" },
-      instructions: "Pass workspace_id on every tool except list_workspaces. Never infer the workspace. Every item includes workspace_id and workspace_name. Do not invent clients, deliveries, tags, or projects unless the token has admin.",
+      instructions: "Pass workspace_id on every tool except list_workspaces. Never infer the workspace. Item reads include workspace_id and workspace_name. Write tools default to compact results; use verbose:true for full details. Do not invent clients, deliveries, tags, or projects unless the token has admin.",
     };
   }
   if (method === "ping") return {};
@@ -2318,11 +2419,10 @@ async function dispatchMethod(repo, token, message, now) {
         isError: false,
       };
     } catch (error) {
+      const failure = requestFailure(error);
       const body = {
-        code: error.code || "tool_error",
-        message: error.message || "The tool failed.",
-        ...(error.status ? {status:error.status} : {}),
-        ...(error.current ? {current:error.current} : {}),
+        ...failure,
+        ...(failure.status < 500 && error.current ? {current:error.current} : {}),
       };
       return {
         content: [{ type: "text", text: JSON.stringify(body) }],
@@ -2335,6 +2435,7 @@ async function dispatchMethod(repo, token, message, now) {
 }
 
 export async function handleMcpHttp({ repo, method, authorization, accept, body, now = Date.now() }) {
+  const started = performance.now();
   const verb = text(method).toUpperCase();
   if (verb === "OPTIONS") return { status: 204, headers: { allow: "POST, OPTIONS" }, body: "" };
   if (verb === "GET" || verb === "DELETE") {
@@ -2353,13 +2454,15 @@ export async function handleMcpHttp({ repo, method, authorization, accept, body,
   try {
     session = await authenticateMcp(repo, authorization, now);
   } catch (error) {
-    const status = error.status || 401;
+    const failure = requestFailure(error);
+    const { status, code, message } = failure;
+    if (body?.method === "tools/call") logTool({ name: body.params?.name, started, failure });
     const payload = body && typeof body === "object" && body.id != null
-      ? rpcError(body.id, status === 429 ? -32029 : -32001, error.message, { code: error.code, message: error.message })
-      : { code: error.code || "unauthorized", message: error.message };
-    return pack(status, payload, accept, status === 429 ? { "retry-after": "60" } : {
-      "www-authenticate": `Bearer realm="certo-mcp", error="${error.code || "invalid_token"}"`,
-    });
+      ? rpcError(body.id, status === 429 ? -32029 : status >= 500 ? -32603 : -32001, message, { code, message })
+      : { code, message };
+    return pack(status, payload, accept, status === 429 || status === 503
+      ? { "retry-after": status === 429 ? "60" : "2" }
+      : status === 401 ? { "www-authenticate": `Bearer realm="certo-mcp", error="${code}"` } : {});
   }
   const rateHeaders = {
     "ratelimit-limit": String(RATE_LIMIT),
@@ -2376,11 +2479,18 @@ export async function handleMcpHttp({ repo, method, authorization, accept, body,
   }
   try {
     const result = await dispatchMethod(repo, session.token, body, now);
+    if (body.method === "tools/call") logTool({
+      name: body.params?.name, args: body.params?.arguments, token: session.token, started,
+      failure: result.isError ? result.structuredContent
+        : result.structuredContent?.applied === false && result.structuredContent.results?.some(row => row.ok === false)
+          ? { code: "validation_failed", status: 400 } : null,
+    });
     return pack(200, { jsonrpc: "2.0", id: body.id ?? null, result }, accept, rateHeaders);
   } catch (error) {
-    const status = error instanceof McpError ? error.status : 500;
-    const code = error instanceof McpError && error.code === "method_not_found" ? -32601 : -32603;
-    return pack(status, rpcError(body.id, code, error.message, { code: error.code || "internal", message: error.message }), accept, rateHeaders);
+    const failure = requestFailure(error);
+    if (body.method === "tools/call") logTool({ name: body.params?.name, started, failure });
+    const code = failure.code === "method_not_found" ? -32601 : -32603;
+    return pack(failure.status, rpcError(body.id, code, failure.message, { code: failure.code, message: failure.message }), accept, rateHeaders);
   }
 }
 

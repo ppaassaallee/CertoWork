@@ -2404,14 +2404,14 @@ const worker = {
     }
     await run();
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/__/auth/")) {
       return proxyFirebaseAuth(request);
     }
 
-    const mcpResponse = await handleWorkerMcp(request, env, url);
+    const mcpResponse = await handleWorkerMcp(request, env, url, ctx);
     if (mcpResponse) return mcpResponse;
 
     if (request.method === "OPTIONS" && url.pathname.startsWith("/api/")) {

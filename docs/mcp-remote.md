@@ -161,6 +161,8 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
 
 `create_item`. Si `external_id` ya existe y el ítem está vivo, devuelve ese ítem con `created: false`.
 
+`create_item`, `add_subtask` y `update_item` responden por defecto con `id`, `external_id`, `type`, `title`, `status`, `parent_id` y `created`. Usa `verbose: true` si el cliente todavía espera la respuesta anterior con `item`, historial y jerarquía. `add_subtask` acepta los campos de asignación, fechas y catálogo de `create_item` y aplica la misma idempotencia por `external_id`.
+
 ```json
 {
   "name": "create_item",
@@ -174,6 +176,7 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
     "delivery": "Studio",
     "project_id": "proj_1",
     "tags": ["Billing"],
+    "start_date": "2026-10-16",
     "due_date": "2026-10-20",
     "priority": "1",
     "status": "todo",
@@ -271,7 +274,7 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
 
 ## Masivo
 
-`dry_run: true` devuelve el diff por ítem (`ok` o `code` + `message`) y no escribe. Si una fila es inválida, tampoco se escribe el resto.
+`dry_run: true` no escribe. En `bulk_update`, usa `verbose: true` para el diff anterior por ítem; sin esa opción devuelve el resumen de cada fila válida. Acepta `item_id` o `id`; si falta el ID, indica el índice de la fila (desde cero). Si una fila es inválida, tampoco se escribe el resto.
 
 ```json
 {
@@ -279,6 +282,7 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
   "arguments": {
     "workspace_id": "ws_123",
     "dry_run": true,
+    "verbose": true,
     "items": [{ "item_id": "task…", "status": "todo" }]
   }
 }

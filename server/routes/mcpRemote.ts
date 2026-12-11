@@ -14,17 +14,17 @@ function sendPacked(res: Response, result: { status: number; headers?: Record<st
 
 export function registerMcpRoutes(
   app: Express,
-  deps: { getDb: () => { collection: (name: string) => any;runTransaction?:Firestore["runTransaction"] } | null | undefined },
+  deps: { getDb: () => { collection: (name: string) => any;runTransaction?:Firestore["runTransaction"];batch?:Firestore["batch"] } | null | undefined },
 ) {
   const serve = async (req: Request, res: Response) => {
-    const db = deps.getDb();
-    if (!db) {
-      return res.status(503).json({
-        code: "unavailable",
-        message: "API tokens need the Firebase admin credential on this server.",
-      });
-    }
     try {
+      const db = deps.getDb();
+      if (!db) {
+        return res.status(503).json({
+          code: "unavailable",
+          message: "API tokens need the Firebase admin credential on this server.",
+        });
+      }
       const result = await handleMcpHttp({
         repo: createMcpRepository(db),
         method: req.method,
@@ -36,7 +36,7 @@ export function registerMcpRoutes(
     } catch (error) {
       const status = error instanceof McpError ? error.status : 500;
       const code = error instanceof McpError ? error.code : "internal";
-      return res.status(status).json({ code, message: error instanceof Error ? error.message : "MCP request failed." });
+      return res.status(status).json({ code, message: error instanceof McpError ? error.message : "MCP request failed." });
     }
   };
 

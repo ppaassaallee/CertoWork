@@ -5,7 +5,7 @@ const TOKENS = "mcp_api_tokens";
 const AUDITS = "mcp_audit_events";
 
 function asRecord(id: string, data: Record<string, unknown> | undefined) {
-  return { id, ...(data || {}) };
+  return { ...(data || {}), id };
 }
 
 function stamp(data: Record<string, unknown>) {
@@ -28,6 +28,7 @@ function stamp(data: Record<string, unknown>) {
 export function createMcpRepository(db: {
   collection: (name: string) => any;
   runTransaction?: Firestore["runTransaction"];
+  batch?: Firestore["batch"];
 }) {
   async function queryEqual(collection: string, field: string, value: string, limit: number) {
     const snap = await db.collection(collection).where(field, "==", value).limit(limit).get();
@@ -112,6 +113,15 @@ export function createMcpRepository(db: {
       const { id, ...data } = item;
       await db.collection("tasks").doc(id).set(stamp(data), { merge: true });
     },
+    saveBulkItems: db.batch ? async (
+      items: Array<{ id: string } & Record<string, unknown>>,
+      audits: Array<{ id: string } & Record<string, unknown>>,
+    ) => {
+      const batch = db.batch!();
+      for (const { id, ...data } of items) batch.update(db.collection("tasks").doc(id), stamp(data));
+      for (const { id, ...data } of audits) batch.create(db.collection(AUDITS).doc(id), data);
+      await batch.commit();
+    } : undefined,
     async writeAudit(event: { id: string } & Record<string, unknown>) {
       const { id, ...data } = event;
       await db.collection(AUDITS).doc(id).set(data);

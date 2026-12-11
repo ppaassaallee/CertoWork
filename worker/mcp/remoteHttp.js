@@ -74,28 +74,28 @@ function bearer(request) {
   return match ? match[1] : "";
 }
 
-export async function handleWorkerMcp(request, env, url) {
+export async function handleWorkerMcp(request, env, url, ctx) {
   const path = url.pathname;
   const isMcp = path === "/mcp" || path === "/mcp/";
   const isAdmin = path === "/api/mcp/tokens" || path.startsWith("/api/mcp/tokens/");
   const isRun = path.startsWith("/api/run/agent/");
   if (!isMcp && !isAdmin && !isRun) return null;
   const headers = corsHeaders(request);
-  const repo = createWorkerMcpRepo(env);
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: { ...headers, allow: "GET, POST, DELETE, OPTIONS" } });
   }
-  if (!repo.configured()) {
-    return jsonResponse(
-      {
-        code: "unavailable",
-        message: "API tokens need FIREBASE_SERVICE_ACCOUNT on the worker.",
-      },
-      503,
-      headers,
-    );
-  }
   try {
+    const repo = createWorkerMcpRepo(env, ctx);
+    if (!repo.configured()) {
+      return jsonResponse(
+        {
+          code: "unavailable",
+          message: "API tokens need FIREBASE_SERVICE_ACCOUNT on the worker.",
+        },
+        503,
+        headers,
+      );
+    }
     if (isMcp) {
       let body = null;
       if (request.method === "POST") {
@@ -131,9 +131,10 @@ export async function handleWorkerMcp(request, env, url) {
     });
     return jsonResponse(result.body, result.status, headers);
   } catch (error) {
-    const status = error instanceof McpError || isRun && Number.isInteger(error.status) ? error.status : 500;
+    const known = error instanceof McpError || (isRun && Number.isInteger(error?.status));
+    const status = known ? error.status : 500;
     return jsonResponse(
-      { code: error.code || "internal", message: error.message || "MCP request failed." },
+      { code: known ? error.code || "internal" : "internal", message: known ? error.message : "MCP request failed." },
       status,
       headers,
     );
