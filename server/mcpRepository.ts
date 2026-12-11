@@ -29,12 +29,14 @@ export function createMcpRepository(db: {
   collection: (name: string) => any;
   runTransaction?: Firestore["runTransaction"];
   batch?: Firestore["batch"];
+  getAll?: Firestore["getAll"];
 }) {
   async function queryEqual(collection: string, field: string, value: string, limit: number) {
     const snap = await db.collection(collection).where(field, "==", value).limit(limit).get();
     return snap.docs.map((doc) => asRecord(doc.id, doc.data()));
   }
 
+  const bulkVersions = new Map<string, Timestamp>();
   return {
     configured: () => true,
     async listRunItems(workspaceId:string,userId:string,world:string) {
@@ -109,6 +111,13 @@ export function createMcpRepository(db: {
       const snap = await db.collection("tasks").doc(itemId).get();
       return snap.exists ? asRecord(snap.id, snap.data()) : null;
     },
+    getItemsByIds: db.getAll ? async (ids: string[]) => {
+      const docs = await db.getAll!(...ids.map(id => db.collection("tasks").doc(id)));
+      return docs.filter(doc => doc.exists).map(doc => {
+        if (doc.updateTime) bulkVersions.set(doc.id, doc.updateTime);
+        return asRecord(doc.id, doc.data());
+      });
+    } : undefined,
     async saveItem(item: { id: string } & Record<string, unknown>) {
       const { id, ...data } = item;
       await db.collection("tasks").doc(id).set(stamp(data), { merge: true });
@@ -118,9 +127,21 @@ export function createMcpRepository(db: {
       audits: Array<{ id: string } & Record<string, unknown>>,
     ) => {
       const batch = db.batch!();
-      for (const { id, ...data } of items) batch.update(db.collection("tasks").doc(id), stamp(data));
+      for (const { id, ...data } of items) {
+        const lastUpdateTime = bulkVersions.get(id);
+        if (!lastUpdateTime) throw new McpError("bulk_read_required", "Certo could not verify all item versions; no changes were applied.", 409);
+        batch.update(db.collection("tasks").doc(id), stamp(data), { lastUpdateTime });
+      }
       for (const { id, ...data } of audits) batch.create(db.collection(AUDITS).doc(id), data);
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (error) {
+        const code = (error as { code?: number })?.code;
+        if (code != null && [5, 6, 9, 10].includes(code)) {
+          throw new McpError("bulk_conflict", "An item changed after it was read; no changes were applied. Reload and retry the batch.", 409);
+        }
+        throw error;
+      }
     } : undefined,
     async writeAudit(event: { id: string } & Record<string, unknown>) {
       const { id, ...data } = event;

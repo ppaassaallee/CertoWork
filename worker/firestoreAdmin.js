@@ -9,6 +9,8 @@ const FIREBASE_PROJECT_ID = "gen-lang-client-0277783597";
 const cachedAccessToken = createTokenCache();
 const FIRESTORE_DATABASE_ID = "ai-studio-0db18e51-58a2-4763-a4d7-3fced116347d";
 const FIREBASE_WEB_API_KEY = "AIzaSyDa-1rva5k-ky_f6L4A6lenqz8cBUP6Hn4";
+export const FIRESTORE_FETCH = Symbol("Firestore fetch");
+const fetchFor = (env) => env[FIRESTORE_FETCH] || fetch;
 
 function parseServiceAccount(env = {}) {
   const raw = String(env.FIREBASE_SERVICE_ACCOUNT || env.GOOGLE_SERVICE_ACCOUNT_JSON || "").trim();
@@ -50,7 +52,7 @@ function pemToArrayBuffer(pem) {
   return bytes.buffer;
 }
 
-async function googleAccessToken(serviceAccount) {
+async function googleAccessToken(serviceAccount, fetcher = fetch) {
   const identityKey = await digestCostKey(`${serviceAccount.client_email}|${serviceAccount.private_key}`);
   return cachedAccessToken(identityKey, async () => {
   const now = Math.floor(Date.now() / 1000);
@@ -76,7 +78,7 @@ async function googleAccessToken(serviceAccount) {
     new TextEncoder().encode(unsigned),
   );
   const jwt = `${unsigned}.${base64Url(signature)}`;
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await fetcher("https://oauth2.googleapis.com/token", {
     method: "POST",
     signal: AbortSignal.timeout(5000),
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -158,8 +160,8 @@ export async function firestoreGetDocument(env, collection, docId, signal) {
   const path = `projects/${project}/databases/${encodeURIComponent(database)}/documents/${collection}/${encodeURIComponent(docId)}`;
   const serviceAccount = parseServiceAccount(env);
   if (serviceAccount) {
-    const token = await googleAccessToken(serviceAccount);
-    const response = await fetch(`https://firestore.googleapis.com/v1/${path}`, {
+    const token = await googleAccessToken(serviceAccount, fetchFor(env));
+    const response = await fetchFor(env)(`https://firestore.googleapis.com/v1/${path}`, {
       headers: { authorization: `Bearer ${token}` },
       signal,
     });
@@ -213,7 +215,7 @@ export async function firestorePatchDocument(env, collection, docId, data) {
   if (!serviceAccount) {
     return { ok: false, reason: "FIREBASE_SERVICE_ACCOUNT not configured" };
   }
-  const token = await googleAccessToken(serviceAccount);
+  const token = await googleAccessToken(serviceAccount, fetchFor(env));
   const project = projectId(env);
   const database = databaseId(env);
   const fieldPaths = Object.keys(data || {}).filter((key) => data[key] !== undefined);
@@ -221,7 +223,7 @@ export async function firestorePatchDocument(env, collection, docId, data) {
   const params = new URLSearchParams();
   for (const path of fieldPaths) params.append("updateMask.fieldPaths", path);
   const path = `projects/${project}/databases/${encodeURIComponent(database)}/documents/${collection}/${encodeURIComponent(docId)}`;
-  const response = await fetch(`https://firestore.googleapis.com/v1/${path}?${params}`, {
+  const response = await fetchFor(env)(`https://firestore.googleapis.com/v1/${path}?${params}`, {
     method: "PATCH",
     headers: {
       authorization: `Bearer ${token}`,
@@ -244,26 +246,61 @@ export async function firestoreUpsertDocument(env, collection, docId, data) {
   return firestorePatchDocument(env, collection, docId, data);
 }
 
+/** Fetch only the named documents, in one request. Missing documents are normal. */
+export async function firestoreBatchGetDocuments(env, collection, ids, signal) {
+  const account = parseServiceAccount(env);
+  if (!account) throw new Error("Firestore Admin is not configured.");
+  const token = await googleAccessToken(account, fetchFor(env));
+  const root = `projects/${projectId(env)}/databases/${encodeURIComponent(databaseId(env))}/documents`;
+  const names = new Map(ids.map(id => [`${root}/${collection}/${id}`, id]));
+  const response = await fetchFor(env)(`https://firestore.googleapis.com/v1/${root}:batchGet`, {
+    method: "POST", redirect: "manual", signal,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ documents: [...names.keys()] }),
+  });
+  if (!response.ok) throw Object.assign(new Error("Firestore batch read failed."), { upstreamStatus: response.status });
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new Error("Unexpected Firestore batch response.");
+  const found = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const id = names.get(row.found?.name || row.missing);
+    if (!id || seen.has(id)) throw new Error("Unexpected Firestore batch document.");
+    seen.add(id);
+    if (row.found) {
+      if (!row.found.updateTime) throw new Error("Firestore did not return a document version.");
+      found.push({ item: { ...decodeFirestoreDocument(row.found.fields), id }, updateTime: row.found.updateTime });
+    }
+  }
+  if (seen.size !== ids.length) throw new Error("Incomplete Firestore batch response.");
+  return found;
+}
+
 /** One atomic merge for a validated bulk write, including its audit records. */
 export async function firestoreCommitDocuments(env, entries) {
   const serviceAccount = parseServiceAccount(env);
   if (!serviceAccount) return { ok: false };
-  const token = await googleAccessToken(serviceAccount);
+  const token = await googleAccessToken(serviceAccount, fetchFor(env));
   const root = `projects/${projectId(env)}/databases/${encodeURIComponent(databaseId(env))}/documents`;
-  const writes = entries.map(({ collection, id, data, mustExist }) => {
+  const writes = entries.map(({ collection, id, data, mustExist, updateTime, createOnly }) => {
     const document = encodeFirestoreDocument(data);
     return {
       update: { name: `${root}/${collection}/${id}`, ...document },
       updateMask: { fieldPaths: Object.keys(document.fields) },
-      ...(mustExist ? { currentDocument: { exists: true } } : {}),
+      ...(updateTime ? { currentDocument: { updateTime } }
+        : (mustExist || createOnly) ? { currentDocument: { exists: !createOnly } } : {}),
     };
   });
-  const response = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, {
-    method: "POST",
+  const body = JSON.stringify({ writes });
+  // Refuse oversized payloads before an atomic attempt. Never split a commit.
+  if (new TextEncoder().encode(body).byteLength > 9_500_000) return { ok: false, tooLarge: true };
+  const response = await fetchFor(env)(`https://firestore.googleapis.com/v1/${root}:commit`, {
+    method: "POST", redirect: "manual",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ writes }),
+    body,
   });
-  return { ok: response.ok, upstreamStatus: response.status };
+  const payload = response.ok ? null : await response.json().catch(() => null);
+  return { ok: response.ok, upstreamStatus: response.status, upstreamCode: payload?.error?.status };
 }
 
 export async function firestoreDeleteDocument(env, collection, docId) {
@@ -373,11 +410,11 @@ export async function firestoreRunQuery(env, structuredQuery, signal) {
   if (!serviceAccount) {
     return { ok: false, reason: "FIREBASE_SERVICE_ACCOUNT not configured", documents: [] };
   }
-  const token = await googleAccessToken(serviceAccount);
+  const token = await googleAccessToken(serviceAccount, fetchFor(env));
   const project = projectId(env);
   const database = databaseId(env);
   const parent = `projects/${project}/databases/${encodeURIComponent(database)}/documents`;
-  const response = await fetch(`https://firestore.googleapis.com/v1/${parent}:runQuery`, {
+  const response = await fetchFor(env)(`https://firestore.googleapis.com/v1/${parent}:runQuery`, {
     method: "POST",
     signal,
     headers: {
