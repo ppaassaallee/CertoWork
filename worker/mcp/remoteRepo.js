@@ -6,10 +6,43 @@ import {
   firestoreRunQuery,
   firestoreUpsertDocument,
   firestoreRunTransaction,
+  firestoreCommitDocuments,
 } from "../firestoreAdmin.js";
 
 const TOKENS = "mcp_api_tokens";
 const AUDITS = "mcp_audit_events";
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+
+function isTransientRead(error) {
+  return RETRYABLE_STATUS.has(error?.upstreamStatus)
+    || error?.name === "TimeoutError" || error?.name === "AbortError" || error instanceof TypeError;
+}
+
+// Retry reads only. Replaying an ambiguous mutation can overwrite newer state.
+export async function retryMcpRead(operation) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await operation(AbortSignal.timeout(2500));
+    } catch (error) {
+      if (!isTransientRead(error)) throw new McpError("storage_error", "Certo could not read from storage.", 500);
+      if (attempt >= 2) throw new McpError("storage_unavailable", "Certo storage is temporarily unavailable. Retry shortly.", 503);
+      const delay = 75 * 2 ** attempt + Math.random() * 75;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+function readDocument(env, collection, id) {
+  return retryMcpRead((signal) => firestoreGetDocument(env, collection, id, signal));
+}
+
+function readQuery(env, query) {
+  return retryMcpRead(async (signal) => {
+    const result = await firestoreRunQuery(env, query, signal);
+    if (!result.ok) throw Object.assign(new Error("Firestore query failed."), { upstreamStatus: result.upstreamStatus });
+    return result.documents || [];
+  });
+}
 
 function equalFilter(field, value) {
   return {
@@ -35,27 +68,29 @@ function stamp(data) {
 }
 
 async function queryEqual(env, collectionId, field, value, limit) {
-  const result = await firestoreRunQuery(env, {
+  return readQuery(env, {
     from: [{ collectionId }],
     where: equalFilter(field, value),
     limit,
   });
-  if (!result.ok) {
-    throw new McpError("unavailable", result.reason || "Work item storage is unavailable.", 503);
-  }
-  return result.documents || [];
 }
 async function queryRunScope(env,workspaceId,userId,world) {
   const fields={workspaceId,userId,...(world?{runWorld:world}:{})};
-  const result=await firestoreRunQuery(env,{from:[{collectionId:"tasks"}],where:{compositeFilter:{op:"AND",filters:Object.entries(fields).map(([field,value])=>equalFilter(field,value))}},limit:2001});
-  if(!result.ok)throw new McpError("unavailable",result.reason||"Scoped Run index is unavailable.",503);
-  return result.documents||[];
+  return readQuery(env,{from:[{collectionId:"tasks"}],where:{compositeFilter:{op:"AND",filters:Object.entries(fields).map(([field,value])=>equalFilter(field,value))}},limit:2001});
 }
 
-export function createWorkerMcpRepo(env) {
+export function createWorkerMcpRepo(env, ctx) {
+  // Repository is request-scoped. Never cache membership across requests.
+  const workspaces = new Map();
+  const access = new Map();
+  const workspaceDoc = (id) => {
+    if (!workspaces.has(id)) workspaces.set(id, readDocument(env, "workspaces", id));
+    return workspaces.get(id);
+  };
   return {
+    defer: ctx ? (promise) => ctx.waitUntil(promise) : undefined,
     mutateRun(workspaceId, build, options) { return firestoreRunTransaction(env,workspaceId,build,options); },
-    getRunControl(id) { return firestoreGetDocument(env,"run_agent_state",id); },
+    getRunControl(id) { return readDocument(env,"run_agent_state",id); },
     listRunItems(workspaceId,userId,world) {return queryRunScope(env,workspaceId,userId,world);},
     listOwnedRunCandidates(workspaceId,userId) {return queryRunScope(env,workspaceId,userId);},
     configured() {
@@ -75,19 +110,21 @@ export function createWorkerMcpRepo(env) {
     },
     async patchToken(id, patch) {
       const saved = await firestorePatchDocument(env, TOKENS, id, patch);
-      if (!saved.ok) throw new McpError("unavailable", saved.reason || "Could not update the token.", 503);
+      if (!saved.ok) throw new McpError("unavailable", "Certo could not verify the API request. Retry shortly.", 503);
     },
     async userCanAccess(userId, workspaceId) {
-      const [workspace, member] = await Promise.all([
-        firestoreGetDocument(env, "workspaces", workspaceId),
-        firestoreGetDocument(env, "workspace_members", `${workspaceId}_${userId}`),
-      ]);
-      if (workspace && workspace.ownerId === userId) return true;
-      const status = String(member?.status || "").toLowerCase();
-      return Boolean(member && (status === "active" || status === "accepted"));
+      const key = JSON.stringify([userId, workspaceId]);
+      if (!access.has(key)) access.set(key, (async () => {
+        const workspace = await workspaceDoc(workspaceId);
+        if (workspace?.ownerId === userId) return true;
+        const member = await readDocument(env, "workspace_members", `${workspaceId}_${userId}`);
+        const status = String(member?.status || "").toLowerCase();
+        return Boolean(member && (status === "active" || status === "accepted"));
+      })());
+      return access.get(key);
     },
     async getWorkspace(workspaceId) {
-      const workspace = await firestoreGetDocument(env, "workspaces", workspaceId);
+      const workspace = await workspaceDoc(workspaceId);
       if (!workspace) return null;
       return { id: workspaceId, name: workspace.name || workspace.title || workspaceId };
     },
@@ -95,12 +132,20 @@ export function createWorkerMcpRepo(env) {
       return queryEqual(env, "tasks", "workspaceId", workspaceId, ITEM_FETCH_CAP);
     },
     getItem(itemId) {
-      return firestoreGetDocument(env, "tasks", itemId);
+      return readDocument(env, "tasks", itemId);
     },
     async saveItem(item) {
       const { id, ...data } = item;
       const saved = await firestoreUpsertDocument(env, "tasks", id, stamp(data));
-      if (!saved.ok) throw new McpError("unavailable", saved.reason || "Could not save the item.", 503);
+      if (!saved.ok) throw new McpError("unavailable", "Certo could not confirm the item write. Check the item before retrying.", 503);
+    },
+    async saveBulkItems(items, audits) {
+      const entries = [
+        ...items.map(({ id, ...data }) => ({ collection: "tasks", id, data: stamp(data), mustExist: true })),
+        ...audits.map(({ id, ...data }) => ({ collection: AUDITS, id, data })),
+      ];
+      const saved = await firestoreCommitDocuments(env, entries);
+      if (!saved.ok) throw new McpError("bulk_write_failed", "Certo could not confirm the batch. Check the items before retrying.", 503);
     },
     async writeAudit(event) {
       const { id, ...data } = event;
@@ -127,7 +172,7 @@ export function createWorkerMcpRepo(env) {
       return queryEqual(env, "projects", "workspaceId", workspaceId, 200);
     },
     getProject(projectId) {
-      return firestoreGetDocument(env, "projects", projectId);
+      return readDocument(env, "projects", projectId);
     },
     async saveCategory(record) {
       const { id, ...data } = record;

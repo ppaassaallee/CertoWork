@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { formatStatusActivity } from "../src/lib/activityText";
 import {
   SOFT_DELETE_MS,
+  MCP_TOOLS,
+  McpError,
   authenticateMcp,
   createMemoryMcpRepo,
   executeTool,
@@ -95,6 +97,160 @@ test("a token stores only the hash and lists its own workspaces", async () => {
   assert.equal(JSON.stringify(foreign.data).includes("secret-item"), false);
 });
 
+test("create_item validates start dates and defaults to the seven-field response", async () => {
+  const repo = seed();
+  await tokenFor(repo, "read-write");
+  const run = (name: string, args: Record<string, unknown>) =>
+    executeTool(repo, repo.state.tokens[0], name, { workspace_id: "w1", ...args }, NOW);
+  const data = { type: "pbi", title: "Scheduled", external_id: "schedule-1", start_date: "2026-10-16", due_date: "2026-10-17" };
+  const result = await run("create_item", data);
+  assert.deepEqual(result, {
+    id: result.id, external_id: "schedule-1", type: "pbi", title: "Scheduled", status: "backlog", parent_id: null, created: true,
+  });
+  assert.equal(repo.state.items[0].startDate, "2026-10-16");
+  const full = await run("create_item", { ...data, verbose: true });
+  assert.equal(full.created, false);
+  assert.equal(full.workspace_name, "One");
+  assert.equal(full.item.start_date, "2026-10-16T00:00:00.000Z");
+  assert.ok(Array.isArray(full.item.chain));
+  assert.ok(Array.isArray(full.item.activity));
+  assert.deepEqual(await run("create_item", { ...data, verbose: false }), { ...result, created: false });
+  await assert.rejects(run("create_item", { ...data, external_id: "bad", start_date: "2026-10-18" }), {
+    code: "invalid_date_range", message: "start_date must be on or before due_date.",
+  });
+  await assert.rejects(run("create_item", { ...data, external_id: "bad", start_date: "2026-02-30" }), { code: "invalid_start_date" });
+  assert.equal(repo.state.items.length, 1);
+  const updated = await run("update_item", { item_id: result.id, status: "todo" });
+  assert.deepEqual(updated, { ...result, status: "todo", created: false });
+  const fullUpdate = await run("update_item", { item_id: result.id, verbose: true, status: "done" });
+  assert.ok(fullUpdate.item.activity.length > 0);
+  assert.equal(fullUpdate.item.status, "done");
+});
+
+test("add_subtask exposes all requested fields and shares create validation and idempotency", async () => {
+  const repo = seed();
+  await tokenFor(repo, "read-write", ["w1"], true);
+  repo.state.projects.push({ id: "test-project", workspaceId: "w1", name: "Test project", title: "Test project" });
+  const run = (name: string, args: Record<string, unknown>) =>
+    executeTool(repo, repo.state.tokens[0], name, { workspace_id: "w1", ...args }, NOW);
+  const parent = await run("create_item", { type: "pbi", title: "Parent" });
+  const attrs = {
+    project_id: "test-project", description: "Child details", status: "ready", priority: 2,
+    start_date: "2026-10-16", due_date: "2026-10-17", client: "Acme", delivery: "Studio",
+    tags: ["Billing"], assignee: "Ada", external_id: "child-1",
+  };
+  const schema = MCP_TOOLS.find(tool => tool.name === "add_subtask")!.inputSchema;
+  for (const key of Object.keys(attrs)) assert.ok(Object.hasOwn(schema.properties, key), key);
+  const args = { parent_id: parent.id, title: "Child", ...attrs };
+  const compact = await run("add_subtask", args);
+  assert.deepEqual(compact, {
+    id: compact.id, external_id: "child-1", type: "subtask", title: "Child", status: "ready", parent_id: parent.id, created: true,
+  });
+  const repeated = await run("add_subtask", { ...args, verbose: true });
+  assert.equal(repeated.item.id, compact.id);
+  assert.equal(repeated.created, false);
+  assert.equal(repeated.item.project_id, attrs.project_id);
+  assert.equal(repeated.item.description, attrs.description);
+  assert.equal(String(repeated.item.priority), String(attrs.priority));
+  assert.equal(repeated.item.start_date.slice(0, 10), attrs.start_date);
+  assert.equal(repeated.item.due_date.slice(0, 10), attrs.due_date);
+  assert.equal(repeated.item.client, attrs.client);
+  assert.equal(repeated.item.delivery, attrs.delivery);
+  assert.equal(repeated.item.tags[0].name, "Billing");
+  assert.equal(repeated.item.assignee.id, "member-2");
+  assert.equal(repo.state.items.length, 2);
+  await assert.rejects(run("add_subtask", { ...args, external_id: "bad-child", tags: ["Unknown"] }), { code: "unknown_tag" });
+});
+
+test("bulk_update accepts id, reports missing row index, and writes nothing on invalid input", async () => {
+  const repo = seed();
+  await tokenFor(repo, "read-write");
+  const run = (name: string, args: Record<string, unknown>) =>
+    executeTool(repo, repo.state.tokens[0], name, { workspace_id: "w1", ...args }, NOW);
+  const item = await run("create_item", { type: "pbi", title: "Row" });
+  const snapshot = JSON.stringify(repo.state.items);
+  await assert.rejects(run("bulk_update", { items: [{ id: item.id, status: "done" }, { title: "No ID" }] }), {
+    code: "item_required", message: "items[1]: item_id is required.",
+  });
+  await assert.rejects(run("bulk_update", { items: [{ id: "different", item_id: item.id }] }), { code: "conflicting_item_id" });
+  const failed = await run("bulk_update", { items: [{ id: item.id, status: "done" }, { item_id: "missing" }] });
+  assert.equal(failed.applied, false);
+  assert.equal(failed.results[1].code, "not_found");
+  assert.equal(JSON.stringify(repo.state.items), snapshot);
+  const compact = await run("bulk_update", { items: [{ id: item.id, status: "done" }] });
+  assert.deepEqual(compact, { dry_run: false, applied: true, results: [{ ...item, status: "done", created: false }] });
+  const preview = await run("bulk_update", { dry_run: true, verbose: true, items: [{ id: item.id, status: "todo" }] });
+  assert.equal(preview.results[0].before.status, "done");
+  assert.equal(preview.results[0].after.status, "todo");
+  assert.equal(repo.state.items[0].status, "done");
+});
+
+test("a saved item succeeds before a separate audit can fail; a retry returns the existing item", async (t) => {
+  const repo = seed();
+  const issued = await tokenFor(repo, "read-write");
+  const background: Promise<unknown>[] = [];
+  const withDeferredAudit = Object.assign(repo, {
+    defer: (work: Promise<unknown>) => background.push(work),
+  });
+  let failAudit: (reason: Error) => void = () => {};
+  t.mock.method(repo, "writeAudit", () => new Promise((_, reject) => { failAudit = reject; }));
+  const errorLog = t.mock.method(console, "error", () => {});
+  const args = { workspace_id: "w1", type: "pbi", title: "Test", external_id: "audit-failure" };
+  const result = await call(withDeferredAudit, issued.token, "create_item", args);
+  assert.equal(result.isError, false);
+  assert.equal(result.data.created, true);
+  assert.equal(background.length, 1);
+  failAudit(new Error("private payload"));
+  await background[0];
+  assert.equal(errorLog.mock.callCount(), 1);
+  assert.doesNotMatch(String(errorLog.mock.calls[0].arguments[0]), /private payload/);
+  const replay = await call(repo, issued.token, "create_item", args);
+  assert.equal(replay.data.created, false);
+  assert.equal(replay.data.id, result.data.id);
+  assert.equal(repo.state.items.length, 1);
+});
+
+test("tool telemetry stays structured and omits credentials, arguments, and exception text", async (t) => {
+  const repo = seed();
+  const issued = await tokenFor(repo, "read-write");
+  const info = t.mock.method(console, "info", () => {});
+  const ok = await call(repo, issued.token, "list_items", { workspace_id: "w1" });
+  t.mock.method(repo, "saveItem", () => { throw new Error("private storage details " + issued.token); });
+  const failed = await call(repo, issued.token, "create_item", {
+    workspace_id: "w1", type: "pbi", title: "A", description: "private description",
+  });
+  assert.equal(ok.isError, false);
+  assert.equal(failed.response.status, 200);
+  assert.equal(failed.isError, true);
+  assert.equal(failed.data.code, "internal");
+  assert.doesNotMatch(failed.response.body, /private storage details|cw_mcp_/);
+  assert.equal(info.mock.callCount(), 2);
+  for (const [index, callLog] of info.mock.calls.entries()) {
+    const line = String(callLog.arguments[0]);
+    assert.doesNotMatch(line, /private description|private storage details|cw_mcp_/);
+    const entry = JSON.parse(line);
+    assert.equal(entry.tool, index ? "create_item" : "list_items");
+    assert.equal(entry.workspace_id, "w1");
+    assert.equal(entry.result, index ? "error" : "ok");
+    assert.equal(typeof entry.duration_ms, "number");
+    assert.ok(Object.hasOwn(entry, "error_message"));
+  }
+});
+
+test("an auth-storage 503 has a JSON error and retry guidance, not an auth challenge", async (t) => {
+  const repo = seed();
+  const issued = await tokenFor(repo, "read");
+  t.mock.method(repo, "getTokenByHash", () => {
+    throw new McpError("storage_unavailable", "Certo storage is temporarily unavailable. Retry shortly.", 503);
+  });
+  const response = await call(repo, issued.token, "list_items", { workspace_id: "w1" });
+  assert.equal(response.response.status, 503);
+  assert.equal(response.response.headers["retry-after"], "2");
+  assert.equal(response.response.headers["www-authenticate"], undefined);
+  assert.equal(response.data.code, "storage_unavailable");
+  assert.match(response.data.message, /Retry shortly/);
+});
+
 test("a read-only token cannot write, and a foreign item stays hidden", async () => {
   const repo = seed();
   repo.state.items.push({
@@ -109,6 +265,7 @@ test("a read-only token cannot write, and a foreign item stays hidden", async ()
   const denied = await call(repo, issued.token, "get_item", { workspace_id: "w1", item_id: "secret-item" });
   assert.equal(denied.data.code, "not_found");
   const write = await call(repo, issued.token, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Nope",
@@ -123,17 +280,20 @@ test("hierarchy, catalog, and parent rules reject an invalid type or parent", as
   const issued = await tokenFor(repo, "read-write");
   const stored = repo.state.tokens[0];
   const epic = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Roadmap",
   }, NOW);
   const feature = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "feature",
     title: "Billing",
     parent_id: epic.item.id,
   }, NOW);
   const badPbi = await call(repo, issued.token, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "pbi",
     title: "Loose parent",
@@ -141,6 +301,7 @@ test("hierarchy, catalog, and parent rules reject an invalid type or parent", as
   });
   assert.equal(badPbi.data.code, "invalid_parent");
   const pbi = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "pbi",
     title: "Invoice",
@@ -153,6 +314,7 @@ test("hierarchy, catalog, and parent rules reject an invalid type or parent", as
   assert.equal(pbi.item.parent_id, feature.item.id);
   assert.equal(pbi.item.client, "Acme");
   const again = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "pbi",
     title: "Duplicate",
@@ -161,6 +323,7 @@ test("hierarchy, catalog, and parent rules reject an invalid type or parent", as
   assert.equal(again.created, false);
   assert.equal(again.item.id, pbi.item.id);
   const badTag = await call(repo, issued.token, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "New tag",
@@ -168,6 +331,7 @@ test("hierarchy, catalog, and parent rules reject an invalid type or parent", as
   });
   assert.equal(badTag.data.code, "unknown_tag");
   const sub = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "subtask",
     title: "Send",
@@ -190,6 +354,7 @@ test("assign stays off unless the token allows it, and writes land in history", 
   const repo = seed();
   const plain = await tokenFor(repo, "read-write");
   const blocked = await call(repo, plain.token, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Owned",
@@ -204,6 +369,7 @@ test("assign stays off unless the token allows it, and writes land in history", 
   );
   const writerToken = repo.state.tokens.find((row: { name: string }) => row.name === "Writer");
   const created = await executeTool(repo, writerToken, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Owned",
@@ -224,12 +390,14 @@ test("bulk dry-run does not write, delete is soft for 30 days, and move keeps de
   const issued = await tokenFor(repo, "read-write", ["w1", "w2"]);
   const stored = repo.state.tokens[0];
   const epic = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Move me",
     client: "Acme",
   }, NOW);
   const feature = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "feature",
     title: "Child",
@@ -237,6 +405,7 @@ test("bulk dry-run does not write, delete is soft for 30 days, and move keeps de
     client: "Acme",
   }, NOW);
   const preview = await executeTool(repo, stored, "bulk_update", {
+    verbose: true,
     workspace_id: "w1",
     dry_run: true,
     items: [{ item_id: epic.item.id, title: "Renamed" }, { item_id: "missing", title: "No" }],
@@ -244,6 +413,7 @@ test("bulk dry-run does not write, delete is soft for 30 days, and move keeps de
   assert.equal(preview.applied, false);
   assert.equal(repo.state.items.find((row: { id: string }) => row.id === epic.item.id).title, "Move me");
   const applied = await executeTool(repo, stored, "bulk_update", {
+    verbose: true,
     workspace_id: "w1",
     dry_run: false,
     items: [{ item_id: epic.item.id, title: "Renamed" }],
@@ -263,6 +433,7 @@ test("bulk dry-run does not write, delete is soft for 30 days, and move keeps de
   assert.equal(Date.parse(removed.recoverable_until) - NOW, SOFT_DELETE_MS);
   assert.equal(repo.state.items.find((row: { id: string }) => row.id === feature.item.id).status, "deleted");
   const leaf = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "feature",
     title: "Keep history",
@@ -428,11 +599,13 @@ test("exact PBI and task stay distinct, and a read-only or no-delete token canno
   const issued = await tokenFor(repo, "read-write", ["w1", "w2"]);
   const stored = repo.state.tokens[0];
   const feature = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "feature",
     title: "Parent",
   }, NOW);
   const pbi = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "pbi",
     title: "Story slice",
@@ -442,6 +615,7 @@ test("exact PBI and task stay distinct, and a read-only or no-delete token canno
     product_phase: "Build",
   }, NOW);
   const task = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "task",
     title: "Task slice",
@@ -465,6 +639,7 @@ test("exact PBI and task stay distinct, and a read-only or no-delete token canno
   assert.equal(changed.item.description, "keep me");
   assert.equal(changed.item.project_id, "proj-1");
   const badParent = await call(repo, issued.token, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "bug",
     title: "Loose bug",
@@ -477,6 +652,7 @@ test("exact PBI and task stay distinct, and a read-only or no-delete token canno
     text: "Check the invoice",
   }, NOW);
   const sub = await executeTool(repo, stored, "add_subtask", {
+    verbose: true,
     workspace_id: "w1",
     parent_id: task.item.id,
     title: "Send the invoice",
@@ -503,6 +679,7 @@ test("exact PBI and task stay distinct, and a read-only or no-delete token canno
   const deniedTag = await call(repo, locked.token, "create_tag", { workspace_id: "w1", name: "Ops" });
   assert.equal(deniedTag.data.code, "admin_required");
   const badTag = await call(repo, issued.token, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Bad tag",
@@ -528,17 +705,20 @@ test("cascade delete restores, dry-run move writes nothing, and a move can retar
   const issued = await tokenFor(repo, "read-write", ["w1", "w2"]);
   const stored = repo.state.tokens[0];
   const epic = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "epic",
     title: "Tree",
   }, NOW);
   const feature = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w1",
     type: "feature",
     title: "Branch",
     parent_id: epic.item.id,
   }, NOW);
   const home = await executeTool(repo, stored, "create_item", {
+    verbose: true,
     workspace_id: "w2",
     type: "epic",
     title: "Home",
@@ -552,6 +732,7 @@ test("cascade delete restores, dry-run move writes nothing, and a move can retar
   assert.equal(preview.applied, false);
   assert.equal(repo.state.items.find((row: { id: string }) => row.id === feature.item.id).workspaceId, "w1");
   const tooBig = await executeTool(repo, stored, "bulk_update", {
+    verbose: true,
     workspace_id: "w1",
     items: Array.from({ length: 201 }, (_, index) => ({ item_id: `missing-${index}`, title: "x" })),
   }, NOW).catch((error: { code?: string }) => error);

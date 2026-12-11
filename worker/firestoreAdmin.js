@@ -78,6 +78,7 @@ async function googleAccessToken(serviceAccount) {
   const jwt = `${unsigned}.${base64Url(signature)}`;
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
+    signal: AbortSignal.timeout(5000),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -86,7 +87,7 @@ async function googleAccessToken(serviceAccount) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload.access_token) {
-    throw new Error(payload.error_description || payload.error || "Could not mint Firestore access token");
+    throw Object.assign(new Error("Could not mint Firestore access token."), { upstreamStatus: response.status });
   }
   const lifetime = Math.min(3600, Math.max(0, Number(payload.expires_in) || 3600));
   return { token: String(payload.access_token), expiresAt: Date.now() + Math.max(0, lifetime - 60) * 1000 };
@@ -151,7 +152,7 @@ export function decodeFirestoreDocument(fields = {}) {
   return out;
 }
 
-export async function firestoreGetDocument(env, collection, docId) {
+export async function firestoreGetDocument(env, collection, docId, signal) {
   const project = projectId(env);
   const database = databaseId(env);
   const path = `projects/${project}/databases/${encodeURIComponent(database)}/documents/${collection}/${encodeURIComponent(docId)}`;
@@ -160,18 +161,19 @@ export async function firestoreGetDocument(env, collection, docId) {
     const token = await googleAccessToken(serviceAccount);
     const response = await fetch(`https://firestore.googleapis.com/v1/${path}`, {
       headers: { authorization: `Bearer ${token}` },
+      signal,
     });
     if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`Firestore get failed (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error("Firestore read failed."), { upstreamStatus: response.status });
     const payload = await response.json();
-    return { id: docId, ...decodeFirestoreDocument(payload.fields || {}) };
+    return { ...decodeFirestoreDocument(payload.fields || {}), id: docId };
   }
   const apiKey = env.FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY;
   const response = await fetch(`https://firestore.googleapis.com/v1/${path}?key=${apiKey}`);
   if (response.status === 404) return null;
   if (!response.ok) return null;
   const payload = await response.json();
-  return { id: docId, ...decodeFirestoreDocument(payload.fields || {}) };
+  return { ...decodeFirestoreDocument(payload.fields || {}), id: docId };
 }
 
 export async function firestoreCreateDocument(env, collection, data, docId = "") {
@@ -240,6 +242,28 @@ export async function firestorePatchDocument(env, collection, docId, data) {
 /** Create or merge fields (PATCH creates the doc when missing). */
 export async function firestoreUpsertDocument(env, collection, docId, data) {
   return firestorePatchDocument(env, collection, docId, data);
+}
+
+/** One atomic merge for a validated bulk write, including its audit records. */
+export async function firestoreCommitDocuments(env, entries) {
+  const serviceAccount = parseServiceAccount(env);
+  if (!serviceAccount) return { ok: false };
+  const token = await googleAccessToken(serviceAccount);
+  const root = `projects/${projectId(env)}/databases/${encodeURIComponent(databaseId(env))}/documents`;
+  const writes = entries.map(({ collection, id, data, mustExist }) => {
+    const document = encodeFirestoreDocument(data);
+    return {
+      update: { name: `${root}/${collection}/${id}`, ...document },
+      updateMask: { fieldPaths: Object.keys(document.fields) },
+      ...(mustExist ? { currentDocument: { exists: true } } : {}),
+    };
+  });
+  const response = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ writes }),
+  });
+  return { ok: response.ok, upstreamStatus: response.status };
 }
 
 export async function firestoreDeleteDocument(env, collection, docId) {
@@ -344,7 +368,7 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
 }
 
 /** Structured query against a collection. Returns decoded docs. */
-export async function firestoreRunQuery(env, structuredQuery) {
+export async function firestoreRunQuery(env, structuredQuery, signal) {
   const serviceAccount = parseServiceAccount(env);
   if (!serviceAccount) {
     return { ok: false, reason: "FIREBASE_SERVICE_ACCOUNT not configured", documents: [] };
@@ -355,6 +379,7 @@ export async function firestoreRunQuery(env, structuredQuery) {
   const parent = `projects/${project}/databases/${encodeURIComponent(database)}/documents`;
   const response = await fetch(`https://firestore.googleapis.com/v1/${parent}:runQuery`, {
     method: "POST",
+    signal,
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
@@ -365,6 +390,7 @@ export async function firestoreRunQuery(env, structuredQuery) {
   if (!response.ok) {
     return {
       ok: false,
+      upstreamStatus: response.status,
       reason: payload?.error?.message || `Firestore query failed (${response.status})`,
       documents: [],
     };
@@ -375,7 +401,7 @@ export async function firestoreRunQuery(env, structuredQuery) {
     .map((row) => {
       const name = String(row.document.name || "");
       const id = name.split("/").pop() || "";
-      return { id, ...decodeFirestoreDocument(row.document.fields || {}) };
+      return { ...decodeFirestoreDocument(row.document.fields || {}), id };
     });
   return { ok: true, documents };
 }
