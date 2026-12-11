@@ -276,6 +276,8 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
 
 `dry_run: true` no escribe. En `bulk_update`, usa `verbose: true` para el diff anterior por ítem; sin esa opción devuelve el resumen de cada fila válida. Acepta `item_id` o `id`; si falta el ID, indica el índice de la fila (desde cero). Si una fila es inválida, tampoco se escribe el resto.
 
+El máximo es 200 filas. El Worker hace un solo `batchGet` para los ítems solicitados y un solo `commit` para los cambios y el historial de auditoría. Un ítem modificado desde la lectura hace fallar todo el lote. Si la solicitud excede el límite de tamaño, reduce el número de filas; no se ejecuta un lote parcial.
+
 ```json
 {
   "name": "bulk_update",

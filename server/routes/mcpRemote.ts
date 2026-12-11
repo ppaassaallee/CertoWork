@@ -14,7 +14,7 @@ function sendPacked(res: Response, result: { status: number; headers?: Record<st
 
 export function registerMcpRoutes(
   app: Express,
-  deps: { getDb: () => { collection: (name: string) => any;runTransaction?:Firestore["runTransaction"];batch?:Firestore["batch"] } | null | undefined },
+  deps: { getDb: () => { collection: (name: string) => any;runTransaction?:Firestore["runTransaction"];batch?:Firestore["batch"];getAll?:Firestore["getAll"] } | null | undefined },
 ) {
   const serve = async (req: Request, res: Response) => {
     try {

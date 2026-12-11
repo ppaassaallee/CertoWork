@@ -1,4 +1,4 @@
-import { McpError, ITEM_FETCH_CAP } from "./remoteCore.js";
+import { McpError, ITEM_FETCH_CAP, BULK_LIMIT } from "./remoteCore.js";
 import {
   firestoreAdminConfigured,
   firestoreGetDocument,
@@ -7,11 +7,15 @@ import {
   firestoreUpsertDocument,
   firestoreRunTransaction,
   firestoreCommitDocuments,
+  firestoreBatchGetDocuments,
+  FIRESTORE_FETCH,
 } from "../firestoreAdmin.js";
 
 const TOKENS = "mcp_api_tokens";
 const AUDITS = "mcp_audit_events";
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const MCP_EXTERNAL_BUDGET = 45; // Below the 50-external-subrequest Worker floor.
+const BUDGETED_TOOLS = new Set(["bulk_update", "create_item", "add_subtask", "list_items"]);
 
 function isTransientRead(error) {
   return RETRYABLE_STATUS.has(error?.upstreamStatus)
@@ -24,6 +28,7 @@ export async function retryMcpRead(operation) {
     try {
       return await operation(AbortSignal.timeout(2500));
     } catch (error) {
+      if (error instanceof McpError) throw error;
       if (!isTransientRead(error)) throw new McpError("storage_error", "Certo could not read from storage.", 500);
       if (attempt >= 2) throw new McpError("storage_unavailable", "Certo storage is temporarily unavailable. Retry shortly.", 503);
       const delay = 75 * 2 ** attempt + Math.random() * 75;
@@ -79,10 +84,27 @@ async function queryRunScope(env,workspaceId,userId,world) {
   return readQuery(env,{from:[{collectionId:"tasks"}],where:{compositeFilter:{op:"AND",filters:Object.entries(fields).map(([field,value])=>equalFilter(field,value))}},limit:2001});
 }
 
-export function createWorkerMcpRepo(env, ctx) {
+export function createWorkerMcpRepo(env, ctx, toolName) {
+  if (BUDGETED_TOOLS.has(toolName)) {
+    let externalCalls = 0;
+    env = {
+      ...env,
+      [FIRESTORE_FETCH]: (url, options) => {
+        if (externalCalls >= MCP_EXTERNAL_BUDGET) {
+          const detail = toolName === "bulk_update"
+            ? `Bulk update supports up to ${BULK_LIMIT} rows in one commit. The request reached its storage budget before completion. Retry shortly.`
+            : "The request reached its storage budget. Check the item before retrying a write.";
+          throw new McpError("subrequest_budget", detail, 503);
+        }
+        externalCalls++;
+        return fetch(url, { ...options, redirect: "manual" });
+      },
+    };
+  }
   // Repository is request-scoped. Never cache membership across requests.
   const workspaces = new Map();
   const access = new Map();
+  const bulkVersions = new Map();
   const workspaceDoc = (id) => {
     if (!workspaces.has(id)) workspaces.set(id, readDocument(env, "workspaces", id));
     return workspaces.get(id);
@@ -134,6 +156,11 @@ export function createWorkerMcpRepo(env, ctx) {
     getItem(itemId) {
       return readDocument(env, "tasks", itemId);
     },
+    async getItemsByIds(ids) {
+      const result = await retryMcpRead(signal => firestoreBatchGetDocuments(env, "tasks", ids, signal));
+      for (const { item, updateTime } of result) bulkVersions.set(item.id, updateTime);
+      return result.map(({ item }) => item);
+    },
     async saveItem(item) {
       const { id, ...data } = item;
       const saved = await firestoreUpsertDocument(env, "tasks", id, stamp(data));
@@ -141,10 +168,18 @@ export function createWorkerMcpRepo(env, ctx) {
     },
     async saveBulkItems(items, audits) {
       const entries = [
-        ...items.map(({ id, ...data }) => ({ collection: "tasks", id, data: stamp(data), mustExist: true })),
-        ...audits.map(({ id, ...data }) => ({ collection: AUDITS, id, data })),
+        ...items.map(({ id, ...data }) => {
+          const updateTime = bulkVersions.get(id);
+          if (!updateTime) throw new McpError("bulk_read_required", "Certo could not verify all item versions; no changes were applied.", 409);
+          return { collection: "tasks", id, data: stamp(data), updateTime };
+        }),
+        ...audits.map(({ id, ...data }) => ({ collection: AUDITS, id, data, createOnly: true })),
       ];
       const saved = await firestoreCommitDocuments(env, entries);
+      if (saved.tooLarge) throw new McpError("bulk_payload_too_large", `Bulk update supports up to ${BULK_LIMIT} items, but this batch is too large to commit. Send fewer rows; nothing was applied.`, 413);
+      if (["FAILED_PRECONDITION", "ABORTED", "NOT_FOUND", "ALREADY_EXISTS"].includes(saved.upstreamCode)) {
+        throw new McpError("bulk_conflict", "An item changed after it was read; no changes were applied. Reload and retry the batch.", 409);
+      }
       if (!saved.ok) throw new McpError("bulk_write_failed", "Certo could not confirm the batch. Check the items before retrying.", 503);
     },
     async writeAudit(event) {
