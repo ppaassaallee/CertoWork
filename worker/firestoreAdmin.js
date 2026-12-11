@@ -286,6 +286,7 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
     let finished=false;
     try {
       let rows=[];
+      const creationFields = new Map();
       if(options.readItems!==false) {
         const filters={workspaceId,...(options.ownerId&&options.world?{userId:options.ownerId,runWorld:options.world}:{})};
         const read=async(fields,limit)=>{
@@ -294,7 +295,11 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
           const response=await fetch(`https://firestore.googleapis.com/v1/${root}:runQuery`,{method:"POST",headers,body:JSON.stringify({transaction,structuredQuery:{from:[{collectionId:"tasks"}],where,limit}})});
           const payload=await response.json();
           if (!response.ok) throw new Error(payload.error?.message || "Cannot read Run transaction.");
-          return payload.filter((entry)=>entry.document).map((entry)=>({id:entry.document.name.split("/").pop(),...decodeFirestoreDocument(entry.document.fields)}));
+          return payload.filter((entry)=>entry.document).map(({document})=>{
+            const id = document.name.split("/").pop();
+            if (document.fields?.createdAt) creationFields.set(id, document.fields.createdAt);
+            return {...decodeFirestoreDocument(document.fields), id};
+          });
         };
         rows=await read(filters,2001);
         if(options.legacyExternalId&&options.ownerId) {
@@ -313,7 +318,20 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
       }
       const result=await build(rows,control);
       if(!result.writes?.length) return result.value;
-      const writes=result.writes.map(({collection,id,data})=>({update:{name:`${root}/${collection}/${encodeURIComponent(id)}`,...encodeFirestoreDocument(data)}}));
+      const writes = result.writes.map(({collection,id,data}) => {
+        const item = collection === "tasks" ? {...data} : data;
+        if (collection === "tasks") {
+          for (const field of ["createdAt", "updatedAt"]) {
+            if (typeof item[field] === "string" && Number.isFinite(Date.parse(item[field]))) {
+              item[field] = new Date(item[field]);
+            }
+          }
+        }
+        const document = encodeFirestoreDocument(item);
+        // Keep the original Firestore type and precision for immutable fields.
+        if (collection === "tasks" && creationFields.has(id)) document.fields.createdAt = creationFields.get(id);
+        return {update:{name:`${root}/${collection}/${encodeURIComponent(id)}`,...document}};
+      });
       const commit=await fetch(`https://firestore.googleapis.com/v1/${root}:commit`,{method:"POST",headers,body:JSON.stringify({transaction,writes})});
       const committed=await commit.json();
       if (commit.ok) { finished=true; return result.value; }

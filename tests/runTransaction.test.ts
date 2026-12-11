@@ -9,13 +9,18 @@ test("REST Run transaction retries conflicts, atomically commits item/audit, rol
   const env={FIREBASE_SERVICE_ACCOUNT:JSON.stringify({client_email:"test@example.invalid",private_key:privateKey}),FIREBASE_PROJECT_ID:"test",FIRESTORE_DATABASE_ID:"test-db"};
   const original=globalThis.fetch;
   const calls:{url:string;body:Record<string,unknown>}[]=[];
+  const iso = "2026-11-06T12:00:00.000Z";
+  const precise = "2026-11-01T12:00:00.123456Z";
   let commits=0,builds=0;
   globalThis.fetch=async(url,options)=>{
     const address=String(url);
     if(address.includes("oauth2.googleapis.com"))return Response.json({access_token:"fake",expires_in:3600});
     const body=JSON.parse(String(options?.body||"{}"));calls.push({url:address,body});
     if(address.endsWith(":beginTransaction"))return Response.json({transaction:"dHg="});
-    if(address.endsWith(":runQuery"))return Response.json([{document:{name:"projects/test/databases/test-db/documents/tasks/item",fields:{workspaceId:{stringValue:"work"},title:{stringValue:"Existing item"}}}}]);
+    if(address.endsWith(":runQuery"))return Response.json([
+      {document:{name:"projects/test/databases/test-db/documents/tasks/item",fields:{title:{stringValue:"Existing item"},createdAt:{stringValue:iso}}}},
+      {document:{name:"projects/test/databases/test-db/documents/tasks/native",fields:{createdAt:{timestampValue:precise}}}},
+    ]);
     if(address.endsWith(":batchGet"))return Response.json([{missing:"projects/test/databases/test-db/documents/run_agent_state/control"}]);
     if(address.endsWith(":commit"))return ++commits===1?Response.json({error:{status:"ABORTED"}},{status:409}):Response.json({commitTime:"2026-11-06T12:00:00Z"});
     if(address.endsWith(":rollback"))return Response.json({});
@@ -24,11 +29,21 @@ test("REST Run transaction retries conflicts, atomically commits item/audit, rol
   try{
     const result=await firestoreRunTransaction(env,"work",async rows=>{
       builds++;assert.equal(rows[0].title,"Existing item");
-      return {value:{ok:true},writes:[{collection:"tasks",id:"new",data:{title:"New item"}},{collection:"mcp_audit_events",id:"audit",data:{itemId:"new"}}]};
+      return {value:{ok:true},writes:[
+        {collection:"tasks",id:"new",data:{title:"New item",createdAt:iso,updatedAt:iso}},
+        ...rows.map(row=>({collection:"tasks",id:row.id,data:{...row,updatedAt:iso}})),
+        {collection:"mcp_audit_events",id:"audit",data:{itemId:"new",at:iso}},
+      ]};
     });
     assert.deepEqual(result,{ok:true});assert.equal(builds,2);
     const commitCalls=calls.filter(call=>call.url.endsWith(":commit"));
-    assert.equal((commitCalls[1].body.writes as unknown[]).length,2);
+    const writes = commitCalls[1].body.writes as Array<{update:{fields:Record<string,unknown>}}>;
+    assert.equal(writes.length,4);
+    assert.deepEqual(writes.map(({update}) => update.fields.createdAt), [
+      {timestampValue:iso}, {stringValue:iso}, {timestampValue:precise}, undefined,
+    ]);
+    for (const write of writes.slice(0, 3)) assert.deepEqual(write.update.fields.updatedAt, {timestampValue:iso});
+    assert.deepEqual(writes[3].update.fields.at, {stringValue:iso});
     assert.equal(calls.filter(call=>call.url.endsWith(":rollback")).length,1);
     assert.equal(calls.find(call=>call.url.endsWith(":runQuery"))?.body.transaction,"dHg=");
     await assert.rejects(firestoreRunTransaction(env,"work",async()=>{throw new Error("cap refused");}),/cap refused/);
