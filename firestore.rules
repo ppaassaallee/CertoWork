@@ -1193,20 +1193,34 @@ service cloud.firestore {
     function canMutateRunRecord(data) {
       return !('runWorld' in data) || data.runWorld == null || data.runWorld == '' || canUseCertoRun();
     }
-    function isValidTask(data) {
+    function hasValidTaskFields(data) {
        return data.keys().hasAll(['userId', 'title', 'status', 'createdAt'])
         && data.userId is string
         && data.title is string && data.title.size() <= 500
-        && data.status is string && data.status.size() <= 64
-        && data.createdAt is timestamp;
+        && data.status is string && data.status.size() <= 64;
+    }
+    function isValidTask(data) {
+      return hasValidTaskFields(data) && data.createdAt is timestamp;
+    }
+    // Older delegated Run writes serialized the immutable creation timestamp.
+    function isLegacyRunOwnerUpdate(before, after) {
+      return canUseCertoRun()
+        && before.userId == request.auth.uid
+        && before.get('runWorld', '') in ['Pure AI', 'Boldr AI']
+        && after.get('runWorld', '') == before.runWorld
+        && before.createdAt is string
+        && before.createdAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?Z$')
+        && after.createdAt == before.createdAt
+        && hasValidTaskFields(after);
     }
     match /tasks/{taskId} {
       allow get: if isSignedIn() && isValidId(taskId) && (resource == null || canReadTask(resource.data));
       allow list: if isSignedIn() && canReadTask(resource.data);
       allow create: if isSignedIn() && isValidId(taskId) && canMutateRunRecord(incoming()) && isValidTask(incoming()) && incoming().userId == request.auth.uid && (!('workspaceId' in incoming()) || canCreateWorkspaceRecord(incoming().workspaceId));
-      allow update: if isValidId(taskId) && canMutateRunRecord(resource.data) && canMutateRunRecord(incoming()) && isValidTask(incoming()) && (
+      allow update: if isValidId(taskId) && canMutateRunRecord(resource.data) && canMutateRunRecord(incoming()) && (
         (
           isSignedIn() && canWriteTask(resource.data)
+          && (isValidTask(incoming()) || isLegacyRunOwnerUpdate(resource.data, incoming()))
           && incoming().userId == resource.data.userId
           && incoming().workspaceId == resource.data.workspaceId
           && incoming().createdAt == resource.data.createdAt
@@ -1215,6 +1229,7 @@ service cloud.firestore {
           // A project reader may only normalize the missing legacy visibility
           // field. This is a one-time compatibility write, not edit access.
           isSignedIn()
+          && isValidTask(incoming())
           && hasProjectTaskAccess(resource.data)
           && !('visibility' in resource.data)
           && incoming().visibility == 'project'
@@ -1224,7 +1239,7 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visibility'])
         ) || (
           // Requester portal may only nudge status fields after a public portal reply.
-          resource.data.portalToken is string
+          isValidTask(incoming()) && resource.data.portalToken is string
           && exists(/databases/$(database)/documents/request_portal_tokens/$(resource.data.portalToken))
           && get(/databases/$(database)/documents/request_portal_tokens/$(resource.data.portalToken)).data.token == resource.data.portalToken
           && get(/databases/$(database)/documents/request_portal_tokens/$(resource.data.portalToken)).data.ticketId == taskId

@@ -61,8 +61,14 @@ export function createMcpRepository(db: {
         }
         if(rows.length>2000)throw new McpError("incomplete_snapshot","Workspace exceeds the complete-read limit.",409);
         const control=options.controlId?await transaction.get(db.collection("run_agent_state").doc(options.controlId)):null;
+        const creationFields = new Map(rows.map(row => [row.id, (row as Record<string, unknown>).createdAt]));
         const result=await build(rows,control?.exists?control.data():null);
-        for(const write of result.writes||[])transaction.set(db.collection(write.collection).doc(write.id),write.data);
+        for (const write of result.writes || []) {
+          const data = write.collection === "tasks" ? stamp(write.data) : write.data;
+          const original = creationFields.get(write.id);
+          if (write.collection === "tasks" && original !== undefined) data.createdAt = original;
+          transaction.set(db.collection(write.collection).doc(write.id), data);
+        }
         return result.value;
       });
     },

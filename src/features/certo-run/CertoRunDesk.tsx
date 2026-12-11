@@ -235,7 +235,13 @@ export function RunDeskView({ workspaceId, user, tab, onTab, onBack, rows, contr
     setError("");
     setSaving(true);
     try { await action(); onDataChanged?.(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save. Please try again."); }
+    catch (reason) {
+      if (reason instanceof Error && "code" in reason && reason.code === "permission-denied") {
+        setError("Certo Run couldn't save this change. Refresh and try again.");
+      } else {
+        setError(reason instanceof Error ? reason.message : "Could not save. Please try again.");
+      }
+    }
     finally { setSaving(false); }
   }
 
