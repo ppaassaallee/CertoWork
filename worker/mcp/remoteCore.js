@@ -1337,6 +1337,80 @@ async function getProject(repo, token, args) {
   };
 }
 
+const projectTitleKey = (title) => text(title).normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+// Keep new projects within the same bounded catalog that create_item uses.
+const PROJECT_SCAN_CAP = 200;
+
+async function createProject(repo, token, args, now) {
+  requireWrite(token);
+  if (!token.admin) throw new McpError("admin_required", "Creating projects requires the token’s admin (catalogs) permission.", 403);
+  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
+  const title = typeof args.title === "string" ? args.title.trim().replace(/\s+/g, " ") : "";
+  const description = typeof args.description === "string" ? args.description.trim() : "";
+  if (!title || title.length > 160 || description.length > 4000
+    || (args.description !== undefined && typeof args.description !== "string")
+    || (args.dry_run !== undefined && typeof args.dry_run !== "boolean")) {
+    throw new McpError("invalid_project", "Provide a title up to 160 characters and an optional description up to 4,000 characters.", 400);
+  }
+  if (!repo.createProject) throw new McpError("unavailable", "Project creation is unavailable.", 503);
+  const norm = projectTitleKey(title);
+  // The same normalized title in the same workspace always targets the same
+  // create-only document, including when tokens or requests overlap.
+  const id = "mcpp_" + await sha256Hex(JSON.stringify([workspaceId, norm]));
+  const workspace = await repo.getWorkspace(workspaceId);
+  if (!workspace) throw new McpError("not_found", "Workspace not found.", 404);
+  const result = (row, created, dryRun = false) => ({
+    workspace_id: workspaceId,
+    workspace_name: workspace.name,
+    created,
+    ...(dryRun ? { dry_run: true, would_create: !row.id } : {}),
+    project: {
+      ...(row.id ? { id: row.id, url: `https://certo.work/work/projects/${encodeURIComponent(row.id)}` } : {}),
+      workspace_id: workspaceId,
+      workspace_name: workspace.name,
+      name: row.title || row.name,
+      status: row.status || "planning",
+    },
+  });
+  function reuse(row) {
+    if (text(row.workspaceId) !== workspaceId || projectTitleKey(row.title || row.name) !== norm
+      || row.status === "archived" || isDeleted(row)
+      || (row.visibility === "private" && row.userId !== token.userId)) {
+      throw new McpError("project_conflict", "A matching project cannot be reused. Choose an existing accessible project or a different title.", 409);
+    }
+    return result(row, false, args.dry_run === true);
+  }
+  const canonical = await repo.getProject(id);
+  if (canonical) return reuse(canonical);
+  // Check separately for matching projects created in the web app, which
+  // have random IDs. Refuse to guess if this bounded scan is incomplete.
+  const existing = await repo.listProjects(workspaceId, PROJECT_SCAN_CAP + 1);
+  if (existing.length > PROJECT_SCAN_CAP) throw new McpError("project_limit", "The project list is too large for a complete duplicate check. Create the project in Certo Work.", 409);
+  const matches = existing.filter(row => row.workspaceId === workspaceId && projectTitleKey(row.title || row.name) === norm);
+  if (matches.length > 1) throw new McpError("project_conflict", "More than one project matches. Select a project by ID instead.", 409);
+  if (matches.length) return reuse(matches[0]);
+  if (existing.length >= PROJECT_SCAN_CAP) throw new McpError("project_limit", "This workspace has reached the MCP project catalog limit. Manage projects in Certo Work.", 409);
+  if (args.dry_run) return result({ title }, false, true);
+  const at = new Date(now).toISOString();
+  const words = title.toUpperCase().match(/[A-Z0-9]+/g) || ["WORK"];
+  const key = (words.length > 1 ? words.map(word => word[0]).join("") : words[0].slice(0, 5)).slice(0, 6);
+  const project = {
+    id, workspaceId, userId: token.userId, createdBy: token.userId, updatedBy: token.userId,
+    title, normalizedTitle: norm, description, outcome: "", objective: "", projectKey: key,
+    visibility: "private", visibleToUserIds: [token.userId], visibleToEmails: [],
+    status: "planning", health: "on_track", methodology: "Hybrid", deliveryStage: "define", deliveryPhase: "intake",
+    successCriteria: [], definitionOfDone: "", createdFromSkill: "mcp", createdAt: at, updatedAt: at,
+  };
+  const created = await repo.createProject(project, {
+    id: `create_${id}`, action: "create_project", projectId: id, workspaceId,
+    userId: token.userId, tokenId: token.id, tokenName: token.name, at,
+  });
+  if (created) return result(project, true);
+  const concurrent = await repo.getProject(id);
+  if (!concurrent) throw new McpError("project_conflict", "Project creation conflicted. No project was overwritten.", 409);
+  return reuse(concurrent);
+}
+
 async function duplicateItem(repo, token, args, now) {
   requireWrite(token);
   const sourceId = await requireWorkspace(repo, token, args.workspace_id);
@@ -1849,6 +1923,7 @@ const TOOL_RUNNERS = {
   search: searchItems,
   list_projects: listProjects,
   get_project: getProject,
+  create_project: createProject,
   create_item: createItem,
   update_item: updateItem,
   set_parent: setParent,
@@ -2055,6 +2130,16 @@ export const MCP_TOOLS = [
     name: "get_project",
     description: "One project in the given workspace.",
     inputSchema: schema({ ...workspaceProp, project_id: { type: "string" } }, ["workspace_id", "project_id"]),
+  },
+  {
+    name: "create_project",
+    description: "Create an owner-private planning project in an explicit workspace (read-write and admin permission required). A matching project may be returned without changes. dry_run previews without writing.",
+    inputSchema: schema({
+      ...workspaceProp,
+      title: { type: "string", minLength: 1, maxLength: 160 },
+      description: { type: "string", maxLength: 4000 },
+      dry_run: { type: "boolean" },
+    }, ["workspace_id", "title"]),
   },
   {
     name: "duplicate_item",
@@ -2589,11 +2674,17 @@ export function createMemoryMcpRepo() {
       const members = state.members.filter((member) => member.workspaceId === workspaceId);
       return { categories, members };
     },
-    async listProjects(workspaceId) {
-      return state.projects.filter((project) => project.workspaceId === workspaceId);
+    async listProjects(workspaceId, limit = 200) {
+      return state.projects.filter((project) => project.workspaceId === workspaceId).slice(0, limit);
     },
     async getProject(projectId) {
       return state.projects.find((project) => project.id === projectId) || null;
+    },
+    async createProject(project, audit) {
+      if (state.projects.some(row => row.id === project.id) || state.audits.some(row => row.id === audit.id)) return false;
+      state.projects.push(project);
+      state.audits.push(audit);
+      return true;
     },
     async saveCategory(record) {
       const index = state.categories.findIndex((row) => row.id === record.id);

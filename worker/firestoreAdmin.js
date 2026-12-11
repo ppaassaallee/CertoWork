@@ -206,6 +206,27 @@ export async function firestoreCreateDocument(env, collection, data, docId = "")
   return { ok: true, id };
 }
 
+/** Atomically create records without replacing an existing document. */
+export async function firestoreCommitCreates(env, records) {
+  const account = parseServiceAccount(env);
+  if (!account) throw new Error("Firestore Admin is not configured.");
+  const token = await googleAccessToken(account);
+  const root = `projects/${projectId(env)}/databases/${encodeURIComponent(databaseId(env))}/documents`;
+  const writes = records.map(({ collection, id, data }) => ({
+    update: { name: `${root}/${collection}/${encodeURIComponent(id)}`, ...encodeFirestoreDocument(data) },
+    currentDocument: { exists: false },
+  }));
+  const response = await fetch(`https://firestore.googleapis.com/v1/${root}:commit`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ writes }),
+  });
+  if (response.ok) return true;
+  const result = await response.json().catch(() => ({}));
+  if (result.error?.status === "ALREADY_EXISTS") return false;
+  throw new Error("Firestore could not commit the creation.");
+}
+
 export async function firestorePatchDocument(env, collection, docId, data) {
   const serviceAccount = parseServiceAccount(env);
   if (!serviceAccount) {

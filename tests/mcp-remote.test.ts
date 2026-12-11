@@ -95,6 +95,64 @@ test("a token stores only the hash and lists its own workspaces", async () => {
   assert.equal(JSON.stringify(foreign.data).includes("secret-item"), false);
 });
 
+test("create_project previews, enforces scopes, and atomically deduplicates concurrent creates", async () => {
+  const repo = seed();
+  const admin = await issueToken(repo, { uid: "user-1" }, {
+    name: "Project setup", workspaceIds: ["w1", "w2"], permission: "read-write", admin: true, expiresInDays: 30,
+  }, NOW);
+  const writer = await tokenFor(repo, "read-write");
+  const reader = await tokenFor(repo, "read");
+  const args = { workspace_id: "w1", title: "Vanguard Pilot", description: "Planning" };
+  assert.equal((await call(repo, reader.token, "create_project", args)).data.code, "read_only");
+  assert.equal((await call(repo, writer.token, "create_project", args)).data.code, "admin_required");
+  assert.equal((await call(repo, admin.token, "create_project", { ...args, workspace_id: "foreign" })).data.code, "workspace_forbidden");
+  assert.equal((await call(repo, admin.token, "create_project", { ...args, title: " " })).data.code, "invalid_project");
+  const preview = await call(repo, admin.token, "create_project", { ...args, dry_run: true });
+  assert.equal(preview.data.would_create, true);
+  assert.equal(repo.state.projects.length, 0);
+  const projectAudits = () => repo.state.audits.filter(row => row.action === "create_project");
+  assert.equal(projectAudits().length, 0);
+  const calls = await Promise.all([
+    call(repo, admin.token, "create_project", args),
+    call(repo, admin.token, "create_project", { ...args, title: "  vanguard  PILOT  " }),
+  ]);
+  assert.ok(calls.every(value => !value.isError));
+  assert.equal(calls.filter(value => value.data.created).length, 1);
+  const id = calls[0].data.project.id;
+  assert.equal(calls[1].data.project.id, id);
+  assert.equal(repo.state.projects[0].visibility, "private");
+  assert.equal(repo.state.projects[0].userId, "user-1");
+  assert.equal(projectAudits().length, 1);
+  assert.equal(projectAudits()[0].projectId, id);
+  assert.equal((await call(repo, admin.token, "get_project", { workspace_id: "w1", project_id: id })).data.project.id, id);
+  const epic = await call(repo, admin.token, "create_item", { workspace_id: "w1", project_id: id, type: "epic", title: "Launch" });
+  assert.equal(epic.isError, false);
+  assert.equal(repo.state.items[0].projectId, id);
+  const other = await call(repo, admin.token, "create_project", { ...args, workspace_id: "w2" });
+  assert.equal(other.data.created, true);
+  assert.notEqual(other.data.project.id, id);
+  assert.equal((await call(repo, admin.token, "get_project", { workspace_id: "w2", project_id: id })).data.code, "not_found");
+});
+
+test("create_project reuses existing UI projects without modifying them and does not disclose private duplicates", async () => {
+  const repo = seed();
+  repo.state.projects.push(
+    { id: "ui-project", workspaceId: "w1", userId: "user-1", title: "Vanguard  Pilot", description: "Existing", visibility: "private" },
+    { id: "private-project", workspaceId: "w1", userId: "other", title: "Private Pilot", visibility: "private" },
+  );
+  const issued = await issueToken(repo, { uid: "user-1" }, {
+    name: "Project setup", workspaceIds: ["w1"], permission: "read-write", admin: true, expiresInDays: 30,
+  }, NOW);
+  const reused = await call(repo, issued.token, "create_project", { workspace_id: "w1", title: "Vanguard Pilot", description: "Do not overwrite" });
+  assert.equal(reused.data.project.id, "ui-project");
+  assert.equal(reused.data.created, false);
+  assert.equal(repo.state.projects[0].description, "Existing");
+  const other = await call(repo, issued.token, "create_project", { workspace_id: "w1", title: "Private Pilot" });
+  assert.equal(other.data.code, "project_conflict");
+  assert.equal(JSON.stringify(other.data).includes("private-project"), false);
+  assert.equal(repo.state.audits.filter(row => row.action === "create_project").length, 0);
+});
+
 test("a read-only token cannot write, and a foreign item stays hidden", async () => {
   const repo = seed();
   repo.state.items.push({

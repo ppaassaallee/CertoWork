@@ -19,7 +19,7 @@ Reglas:
 - Llamá list_workspaces primero y usá esos ids.
 - Toda tool excepto list_workspaces recibe workspace_id explícito. No lo infieras.
 - Cada ítem trae workspace_id y workspace_name. Si no coinciden con el workspace pedido, descartalo.
-- No inventes client, delivery, tag, project ni product phase. Si el valor no existe, la tool devuelve la lista válida. create_client_option, create_delivery_option y create_tag solo funcionan si el token tiene admin.
+- No inventes client, delivery, tag, project ni product phase. Si el valor no existe, la tool devuelve la lista válida. create_client_option, create_delivery_option, create_tag y create_project solo funcionan si el token tiene admin.
 - set_assignee solo si el token tiene assign. delete_item, delete_subtask y restore_item solo si tiene delete.
 - external_id es la clave de idempotencia dentro del workspace. Si ya existe, create_item devuelve el ítem vivo.
 - Feature solo bajo Epic. PBI, story y task solo bajo Feature. Sub Task, Bug e Issue solo bajo un PBI/Task. parent_id null deja el ítem sin padre.
@@ -95,6 +95,16 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
 ```json
 { "name": "list_workspaces", "arguments": {} }
 ```
+
+### Crear un proyecto
+
+`create_project` requiere un token de lectura y escritura con **admin** (catálogos) y acceso al workspace indicado. Crea un proyecto privado del titular, en estado de planificación. No cambia permisos de acceso ni importa ítems. Reutiliza un proyecto coincidente cuando corresponde, sin cambiar sus datos. Si no se puede comprobar que no haya duplicados, no escribe. La respuesta incluye su ID y URL.
+
+```json
+{ "name": "create_project", "arguments": { "workspace_id": "ws_123", "title": "Vanguard", "dry_run": true } }
+```
+
+Quita `dry_run` para guardar. Si se pierde la respuesta, repite la llamada con el mismo título y workspace.
 
 `list_items` no depende de "asignado a mí". Filtros en AND: `type` (`epic|feature|pbi|story|task|subtask|bug|issue`), `parent_id`, `sin_padre`, `project_id`, `status` (incluye `done` y `cancelled`), `assignee`, `client`, `delivery`, `tag` o `tags`, `priority`, `due_before`, `due_after`, `vencidos`, `texto`, `incluir_completados`, `fields`, `cursor`, `limit` (máximo 100). Done y Cancelled quedan afuera salvo `incluir_completados: true` o un `status` explícito. La papelera no sale salvo `status: "deleted"`.
 
