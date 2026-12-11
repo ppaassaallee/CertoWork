@@ -41,19 +41,25 @@ test("Worker retries a Firestore query and sends a validated bulk write as one c
       commits.push(JSON.parse(String(init.body)));
       return Response.json({ writeResults: [{}, {}] });
     }
+    if (input.endsWith(":batchGet")) {
+      const { documents } = JSON.parse(String(init.body));
+      return Response.json([{ found: { name: documents[0], updateTime: "2026-12-10T00:00:00.123456Z" } }]);
+    }
     assert.fail("Unexpected upstream endpoint.");
   });
   const repo = createWorkerMcpRepo(env);
   assert.deepEqual(await repo.listItems("demo"), [{ id: "real-id", title: "Work item" }]);
   assert.equal(queries, 2);
+  assert.deepEqual(await repo.getItemsByIds(["real-id"]), [{ id: "real-id" }]);
   await repo.saveBulkItems(
     [{ id: "real-id", status: "done", updatedAt: "2026-12-10T00:00:00.000Z" }],
     [{ id: "audit-id", itemId: "real-id", action: "bulk_update" }],
   );
   assert.equal(commits.length, 1);
   const [task, audit] = commits[0].writes;
-  assert.deepEqual(task.currentDocument, { exists: true });
+  assert.deepEqual(task.currentDocument, { updateTime: "2026-12-10T00:00:00.123456Z" });
   assert.deepEqual(task.updateMask, { fieldPaths: ["status", "updatedAt"] });
   assert.match(JSON.stringify(task.update), /timestampValue/);
   assert.match(JSON.stringify(audit.update), /mcp_audit_events\/audit-id/);
+  assert.deepEqual(audit.currentDocument, { exists: false });
 });

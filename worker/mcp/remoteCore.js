@@ -997,9 +997,10 @@ async function createItem(repo, token, args, now, action = "create_item") {
   if (!title || title.length > 500) {
     throw new McpError("invalid_title", "Title is required and must be 500 characters or less.", 400);
   }
+  const parentId = arg(args, "parent_id");
   const [catalog, parent] = await Promise.all([
     loadCatalog(repo, workspaceId, token.userId),
-    arg(args, "parent_id") ? requireItem(repo, workspaceId, args.parent_id) : null,
+    parentId ? items.find(item => item.id === parentId) || requireItem(repo, workspaceId, parentId) : null,
   ]);
   if (parent) {
     assertNoCycle(items, "", parent.id);
@@ -1203,14 +1204,13 @@ async function addComment(repo, token, args, now) {
   return { comment, item: publicItem(saved, catalog, items.map((item) => (item.id === saved.id ? saved : item))) };
 }
 
-function planUpdate(current, token, catalog, fields) {
+function planUpdate(current, token, catalog, fields, verbose) {
   const next = { ...current };
   applyFieldPatch(next, token, catalog, fields);
   return {
     item_id: current.id,
     ok: true,
-    before: comparable(current),
-    after: comparable(next),
+    ...(verbose ? { before: comparable(current), after: comparable(next) } : {}),
     next,
   };
 }
@@ -1233,25 +1233,35 @@ async function bulkUpdate(repo, token, args, now) {
     if (canonical && alias && canonical !== alias) {
       throw new McpError("conflicting_item_id", `${row}: id and item_id must match.`, 400);
     }
-    return canonical || alias;
+    const id = canonical || alias;
+    if (id === "." || id === ".." || id.includes("/") || Array.from(id).some(char => char.charCodeAt(0) < 32)
+        || /^__.*__$/.test(id) || new TextEncoder().encode(id).byteLength > 1500) {
+      throw new McpError("invalid_item_id", `${row}: item_id is not a valid document ID.`, 400);
+    }
+    return id;
   });
   if (new Set(ids).size !== ids.length) {
     throw new McpError("duplicate_item", "Each item_id can appear only once in a bulk update.", 400);
   }
+  if (typeof repo.getItemsByIds !== "function" || typeof repo.saveBulkItems !== "function") {
+    throw new McpError("bulk_unavailable", "Certo cannot run an atomic bulk update on this server. Nothing was applied.", 503);
+  }
   const plans = [];
   const [catalog, rows] = await Promise.all([
     loadCatalog(repo, workspaceId, token.userId),
-    workspaceItems(repo, workspaceId),
+    repo.getItemsByIds(ids),
   ]);
   const listed = new Map(rows.map(item => [item.id, item]));
   const currentById = new Map();
   for (const [index, entry] of entries.entries()) {
     const id = ids[index];
     try {
-      const current = listed.get(id) || await requireItem(repo, workspaceId, id);
+      const current = listed.get(id);
+      if (current && text(current.runWorld)) throw new McpError("forbidden", "This module is not available through this token.", 403);
+      if (!current || text(current.workspaceId) !== workspaceId) throw new McpError("not_found", "Item not found in this workspace.", 404);
       if (isDeleted(current)) throw new McpError("deleted", "This item is in the trash.", 409);
       currentById.set(id, current);
-      plans.push(planUpdate(current, token, catalog, entry));
+      plans.push(planUpdate(current, token, catalog, entry, args.verbose === true));
     } catch (error) {
       if (!(error instanceof McpError) || error.status >= 500) throw error;
       plans.push({
@@ -1276,14 +1286,13 @@ async function bulkUpdate(repo, token, args, now) {
     };
   }
   const savedIds = plans.map(plan => plan.item_id);
-  if (typeof repo.saveBulkItems === "function") {
-    const audits = plans.map(plan => prepareWrite(token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now));
-    await repo.saveBulkItems(plans.map(plan => defined(plan.next)), audits);
-  } else {
-    for (const plan of plans) {
-      await persist(repo, token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now);
-    }
-  }
+  const audits = plans.map(plan => prepareWrite(token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now));
+  const patches = plans.map(({ item_id, next }) => {
+    const current = currentById.get(item_id);
+    const changed = Object.entries(next).filter(([key, value]) => key !== "id" && !Object.is(value, current[key]));
+    return { id: item_id, ...defined(Object.fromEntries(changed)) };
+  });
+  await repo.saveBulkItems(patches, audits);
   if (args.verbose !== true) {
     return { dry_run: false, applied: true, results: plans.map(plan => mutationSummary(plan.next, false)) };
   }
@@ -2090,7 +2099,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "bulk_update",
-    description: "Update up to 200 items. Each row needs item_id (id is an alias). dry_run writes nothing; use verbose for diffs. Any invalid row writes nothing.",
+    description: `Update at most ${BULK_LIMIT} items in one atomic commit. Each row needs item_id (id is an alias). dry_run writes nothing; use verbose for diffs. Any invalid row rejects the whole batch. Send fewer rows if the batch payload is too large.`,
     inputSchema: schema({
       ...workspaceProp,
       dry_run: { type: "boolean" },
@@ -2681,6 +2690,15 @@ export function createMemoryMcpRepo() {
     },
     async getItem(itemId) {
       return state.items.find((item) => item.id === itemId) || null;
+    },
+    async getItemsByIds(ids) {
+      const wanted = new Set(ids);
+      return state.items.filter(item => wanted.has(item.id));
+    },
+    async saveBulkItems(patches, audits) {
+      const byId = new Map(patches.map(patch => [patch.id, patch]));
+      state.items = state.items.map(item => byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item);
+      state.audits.push(...audits);
     },
     async saveItem(item) {
       const index = state.items.findIndex((row) => row.id === item.id);

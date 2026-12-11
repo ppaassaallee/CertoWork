@@ -85,7 +85,9 @@ export async function handleWorkerMcp(request, env, url, ctx) {
     return new Response(null, { status: 204, headers: { ...headers, allow: "GET, POST, DELETE, OPTIONS" } });
   }
   try {
-    const repo = createWorkerMcpRepo(env, ctx);
+    const body = isMcp && request.method === "POST" ? await request.json().catch(() => null) : null;
+    const mcpTool = body?.method === "tools/call" ? body.params?.name : undefined;
+    const repo = createWorkerMcpRepo(env, ctx, mcpTool);
     if (!repo.configured()) {
       return jsonResponse(
         {
@@ -97,10 +99,6 @@ export async function handleWorkerMcp(request, env, url, ctx) {
       );
     }
     if (isMcp) {
-      let body = null;
-      if (request.method === "POST") {
-        body = await request.json().catch(() => null);
-      }
       const result = await handleMcpHttp({
         repo,
         method: request.method,
@@ -121,12 +119,12 @@ export async function handleWorkerMcp(request, env, url, ctx) {
       const result=await handleRunOwner(repo,user,path,input);
       return jsonResponse(result,200,{...headers,"cache-control":"no-store"});
     }
-    const body = request.method === "GET" ? {} : await request.json().catch(() => ({}));
+    const adminBody = request.method === "GET" ? {} : await request.json().catch(() => ({}));
     const result = await handleMcpAdmin({
       repo,
       method: request.method,
       path,
-      body,
+      body: adminBody,
       user,
     });
     return jsonResponse(result.body, result.status, headers);
