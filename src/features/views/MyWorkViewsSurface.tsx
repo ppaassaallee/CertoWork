@@ -158,7 +158,10 @@ export function MyWorkViewsSurface({
   const [remoteViews, setRemoteViews] = useState<SavedView[]>([]);
   const [previewView, setPreviewView] = useState<SavedView | null>(null);
   const [groupedLook, setGroupedLook] = useState(() => listLanguageOn());
-  const renderGroupedList = groupedLook && !listRenderer;
+  const [boardView, setBoardView] = useState(false);
+  const canShowBoard = !listRenderer;
+  const renderBoard = canShowBoard && boardView;
+  const renderGroupedList = groupedLook && !listRenderer && !renderBoard;
   useEffect(() => {
     onGroupedListChange?.(renderGroupedList);
     return () => onGroupedListChange?.(false);
@@ -389,8 +392,12 @@ export function MyWorkViewsSurface({
         </div>
       ) : null}
       <div className="cw-views-body is-asana-list" data-testid="my-work-asana-list">
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
-          <button
+        <div className="do-my-work-layout-bar">
+          {canShowBoard && <div aria-label={localize(locale, "My Work layout", "Vista de Mi trabajo")} className="do-my-work-layout-switch" role="group">
+            <button aria-pressed={!renderBoard} onClick={() => setBoardView(false)} type="button">{localize(locale, "List", "Lista")}</button>
+            <button aria-pressed={renderBoard} onClick={() => setBoardView(true)} type="button">{localize(locale, "Board", "Tablero")}</button>
+          </div>}
+          {!renderBoard && <button
             onClick={() => {
               const next = !groupedLook;
               setGroupedLook(next);
@@ -414,7 +421,7 @@ export function MyWorkViewsSurface({
             type="button"
           >
             {groupedLook ? localize(locale, "Classic list", "Lista clásica") : localize(locale, "Grouped list", "Lista agrupada")}
-          </button>
+          </button>}
         </div>
         {renderGroupedList ? (
           <GroupedItemsList
@@ -439,7 +446,7 @@ export function MyWorkViewsSurface({
           <WorkItemsCenter
             activeProject={null}
             externalDoneToggle
-            forceMode="list"
+            forceMode={renderBoard ? "kanban" : "list"}
             savedView={active}
             hierarchyTasks={listBody.hierarchyTasks}
             notebookEntries={listBody.notebookEntries as any[]}
