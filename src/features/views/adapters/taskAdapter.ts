@@ -13,6 +13,10 @@ import { ancestorCandidateIds } from "../../../lib/itemHierarchy";
 import { t } from "../../../lib/i18n";
 import { toDateKey } from "../../../shared/formatDate";
 import { canonicalWorkStatus, WORK_STATUSES } from "../../../lib/workStatuses";
+import {
+  classificationColumns, classificationKey, makeItemProjectResolver,
+  CLASSIFICATION_NO_PROJECT, CLASSIFICATION_UNAVAILABLE, type ClassifiedProject,
+} from "../../../lib/projectClassification";
 
 /** Loose row shape — My Work mixes tasks and table records. */
 export type TaskRow = Record<string, unknown> & { id: string };
@@ -20,7 +24,9 @@ export type TaskRow = Record<string, unknown> & { id: string };
 export type TaskAdapterDeps = {
   actorId: string;
   workspaceId: string;
-  projects?: Array<{ id: string; title?: string; name?: string }>;
+  projects?: Array<ClassifiedProject & { title?: string; name?: string }>;
+  classificationHierarchy?: readonly TaskRow[];
+  translate?: (en: string, es: string) => string;
   members?: Array<{ id: string; displayName?: string; email?: string }>;
   onUpdateTask: (taskId: string, patch: Record<string, unknown>) => Promise<void> | void;
   onOpenCollab?: (projectId: string) => void;
@@ -411,6 +417,16 @@ export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> 
       read: (row) => readDate(row, ["updatedAt"]),
     },
   ];
+  if (deps.classificationHierarchy) {
+    const projects = (deps.projects || []).filter((project) => !project.workspaceId || project.workspaceId === deps.workspaceId);
+    const byId = new Map(projects.map((project) => [project.id, project]));
+    const projectForItem = makeItemProjectResolver(deps.classificationHierarchy, deps.workspaceId);
+    columns.push(...classificationColumns<TaskRow>(projects, (row, field) => {
+      const id = projectForItem(row);
+      const project = byId.get(id);
+      return project ? classificationKey(project, field) : id ? CLASSIFICATION_UNAVAILABLE : CLASSIFICATION_NO_PROJECT;
+    }, deps.translate, true));
+  }
 
   const actions: ActionDef<TaskRow>[] = [
     {

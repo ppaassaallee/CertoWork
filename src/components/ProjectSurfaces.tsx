@@ -9,6 +9,8 @@ import { NativeSelect } from "./ui/NativeSelect";
 import { workItemTypeLabel } from "../lib/workItemTypeLabels";
 import { localize } from "../lib/localize";
 import { useLocale } from "../lib/useLocale";
+import { ProjectClassificationDialog, ProjectClassificationEditor } from "./ProjectClassificationEditor";
+import { classificationFieldLabel, classificationValue } from "../lib/projectClassification";
 import { matchesPortfolioLifecycle } from "../lib/projectVisibility";
 import { useMobileCore } from "../hooks/useMobileCore";
 import {
@@ -716,28 +718,7 @@ export const ProjectRecordModal = memo(function ProjectRecordModal({
                   placeholder="Product, client, operations…"
                   value={project.projectType || project.category}
                 />
-                <label className="do-project-field">
-                  <span>Work Category</span>
-                  <select
-                    onChange={(event) =>
-                      update({
-                        workCategory: event.target.value,
-                        portfolioCategory: event.target.value,
-                        projectType:
-                          event.target.value === "Product Development"
-                            ? "product"
-                            : project.projectType,
-                      })
-                    }
-                    value={workCategory(project)}
-                  >
-                    {WORK_CATEGORIES.map((category) => (
-                      <option key={category} value={category}>
-                        {category}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <ProjectClassificationEditor project={project} projects={[]} onApply={(_field, patch) => update(patch)} />
                 <label className="do-project-field">
                   <span>Product Phase</span>
                   <select
@@ -1437,6 +1418,7 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
     return fromUrl || initialTab;
   });
   const [moreOpen, setMoreOpen] = useState(false);
+  const [classifying, setClassifying] = useState(false);
   const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(() =>
     itemIdFromSearch(typeof window === "undefined" ? "" : window.location.search),
   );
@@ -1582,6 +1564,7 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
     setArchiveConfirm(false);
     setDeleteConfirm(false);
     setMoreOpen(false);
+    setClassifying(false);
   }, [project.id, initialTab]);
 
   useEffect(() => {
@@ -1774,6 +1757,9 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
         moreMenu={
           moreOpen ? (
             <div className="do-console-more-menu" data-testid="notion-more-menu" role="menu">
+              <button onClick={() => { setMoreOpen(false); setClassifying(true); }} role="menuitem" type="button">
+                {tr("Classify project", "Clasificar proyecto")}
+              </button>
               <button
                 onClick={() => {
                   setMoreOpen(false);
@@ -1986,6 +1972,14 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
           />
         }
       />
+
+      {classifying && <ProjectClassificationDialog
+        key={project.id}
+        onClose={() => setClassifying(false)}
+        project={project}
+        projects={workspaceProjects || [project]}
+        onApply={(_field, patch) => update(patch)}
+      />}
 
       {chromeView !== "overview" || !isOverviewEnabled() ? (
         <ProjectSummaryStrip
@@ -5663,7 +5657,7 @@ function ProjectCommandCenterInner({
             risksFor(project.id),
           ) === taxonomyValue;
         const haystack =
-          `${projectTitle(project)} ${project.clientEntity || project.client || ""} ${project.deliveryEntity || project.bpo || ""} ${workCategory(project)} ${productPhase(project)} ${tagLabels(project, tags).join(" ")} ${project.serviceLine || ""} ${project.projectKey || ""} ${projectWorkKey(project)}`.toLowerCase();
+          `${projectTitle(project)} ${project.clientEntity || project.client || ""} ${project.deliveryEntity || project.bpo || ""} ${workCategory(project)} ${productPhase(project)} ${tagLabels(project, tags).join(" ")} ${classificationValue(project, "product_service")} ${project.projectKey || ""} ${projectWorkKey(project)}`.toLowerCase();
         return (
           matchesFilter &&
           matchesStage &&
@@ -6637,6 +6631,13 @@ function ProjectCommandCenterInner({
               </div>
 
               <div className="do-command-bulk-groups">
+                <ProjectClassificationEditor
+                  disabled={bulkBusy}
+                  projects={realProjects}
+                  onApply={(field, patch) => runBulkProjectAction(classificationFieldLabel(field, tr), () =>
+                    selectedProjectIds.map((id) => onUpdateProject(id, patch)),
+                  )}
+                />
                 <label className="do-command-bulk-group">
                   <span>Status</span>
                   <select
@@ -7141,6 +7142,7 @@ function ProjectCommandCenterInner({
           {view === "overview" ? (
             <ProjectsViewsSurface
               actorId={actorId}
+              classificationProjects={realProjects}
               members={workspaceMembers}
               onArchiveProject={onArchiveProject}
               onOpenBrief={onOpenProject}

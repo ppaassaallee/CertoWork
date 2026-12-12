@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { EntityAdapter, FilterRule, SavedView } from "../../lib/views/types";
 import { t } from "../../lib/i18n";
 import { applyPendingFilter } from "../../lib/views/filterDraft";
+import { isClassificationField } from "../../lib/projectClassification";
 
 export type CustomizerSection = "filter" | "sort" | "group" | "customize";
 
@@ -91,9 +92,13 @@ export function ViewCustomizer<Row>({
   if (!open) return null;
 
   const selectedFilterColumn = filterColumns.find((column) => column.id === filterColumnId) || filterColumns[0];
-  const selectedFilterOp = filterOps(selectedFilterColumn?.type || "text").includes(filterOp)
+  // Classification uses separate options for unclassified, no project and unavailable.
+  const selectedFilterOps: FilterRule["op"][] = isClassificationField(selectedFilterColumn?.id)
+    ? ["eq", "ne"]
+    : filterOps(selectedFilterColumn?.type || "text");
+  const selectedFilterOp = selectedFilterOps.includes(filterOp)
     ? filterOp
-    : filterOps(selectedFilterColumn?.type || "text")[0];
+    : selectedFilterOps[0];
   const addFilter = () => {
     if (!selectedFilterColumn || (!valueFreeOps.includes(selectedFilterOp) && !filterValue.trim())) return;
     setDraft((current) => ({
@@ -178,14 +183,14 @@ export function ViewCustomizer<Row>({
           <h3>{t("views.filter")}</h3>
           {draft.filters.map((rule, index) => (
             <div className="cw-views-rule" key={`${rule.columnId}-${index}`}>
-              <span>{availableColumns.find((column) => column.id === rule.columnId)?.label || rule.columnId} · {t(`views.op.${rule.op}`)}{rule.value == null ? "" : ` · ${String(rule.value)}`}</span>
+              <span>{availableColumns.find((column) => column.id === rule.columnId)?.label || rule.columnId} · {t(`views.op.${rule.op}`)}{rule.value == null ? "" : ` · ${availableColumns.find((column) => column.id === rule.columnId)?.options?.().find((option) => option.id === rule.value)?.label || String(rule.value)}`}</span>
               <button aria-label={`${t("views.removeFilter")} ${index + 1}`} onClick={() => setDraft((current) => ({ ...current, filters: current.filters.filter((_, i) => i !== index) }))} type="button">×</button>
             </div>
           ))}
           {filterColumns.length > 0 && (
             <>
               <label className="cw-views-field"><span>{t("views.field")}</span><select aria-label={t("views.field")} onChange={(event) => { setFilterColumnId(event.target.value); setFilterOp("eq"); setFilterValue(""); }} value={selectedFilterColumn?.id || ""}>{filterColumns.map((column) => <option key={column.id} value={column.id}>{column.label}</option>)}</select></label>
-              <label className="cw-views-field"><span>{t("views.condition")}</span><select aria-label={t("views.condition")} onChange={(event) => setFilterOp(event.target.value as FilterRule["op"])} value={selectedFilterOp}>{filterOps(selectedFilterColumn?.type || "text").map((op) => <option key={op} value={op}>{t(`views.op.${op}`)}</option>)}</select></label>
+              <label className="cw-views-field"><span>{t("views.condition")}</span><select aria-label={t("views.condition")} onChange={(event) => setFilterOp(event.target.value as FilterRule["op"])} value={selectedFilterOp}>{selectedFilterOps.map((op) => <option key={op} value={op}>{t(`views.op.${op}`)}</option>)}</select></label>
               {!valueFreeOps.includes(selectedFilterOp) && <label className="cw-views-field"><span>{t("views.value")}</span>{selectedFilterColumn?.options ? <select aria-label={t("views.value")} onChange={(event) => setFilterValue(event.target.value)} value={filterValue}><option value="">{t("views.chooseValue")}</option>{selectedFilterColumn.options().map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select> : <input aria-label={t("views.value")} onChange={(event) => setFilterValue(event.target.value)} type={selectedFilterColumn?.type === "date" ? "date" : "text"} value={filterValue} />}</label>}
               <button className="cw-views-add-rule" onClick={addFilter} type="button">+ {t("views.addFilter")}</button>
             </>

@@ -97,6 +97,42 @@ test("keyboard focus enters saved-view filters and returns on Escape", async ({ 
   await expect(filter).toBeFocused();
 });
 
+test("bulk classification survives reload and can be combined in a saved view", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("fixture-projects", JSON.stringify([
+    { id: "live", title: "Live project", status: "active", workspaceId: "fixture", userId: "me" },
+    { id: "second", title: "Second project", status: "active", workspaceId: "fixture", userId: "me" },
+    { id: "other", title: "Other project", status: "active", workspaceId: "fixture", userId: "me" },
+  ])));
+  await page.reload();
+  const list = page.getByTestId("projects-asana-list");
+  const live = list.getByTestId("projects-asana-row").filter({ hasText: "Live project" });
+  await live.getByTestId("projects-row-select").click();
+  await list.getByTestId("projects-asana-row").filter({ hasText: "Second project" }).getByTestId("projects-row-select").click();
+  const bulk = page.getByTestId("project-bulk-actions");
+  await bulk.getByLabel("Project type", { exact: true }).selectOption({ label: "Client Delivery" });
+  await bulk.getByLabel("Project type", { exact: true }).locator("..").getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(bulk.getByTestId("project-bulk-feedback")).toContainText("Project type: 2 projects updated");
+  await bulk.getByLabel("Classification field").selectOption("product_service");
+  await bulk.getByLabel("Product / service", { exact: true }).selectOption("__custom__");
+  await bulk.getByLabel("New classification value").fill("Speech Analytics");
+  await bulk.getByLabel("Product / service", { exact: true }).locator("..").getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(bulk.getByTestId("project-bulk-feedback")).toContainText("Product / service: 2 projects updated");
+  await page.getByTestId("views-group").click();
+  const editor = page.getByTestId("views-customizer");
+  await editor.getByRole("combobox").selectOption("project_type");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(list.getByRole("heading", { name: /Client Delivery/ })).toBeVisible();
+  await page.getByTestId("views-filter").click();
+  await editor.getByRole("combobox", { name: "Field" }).selectOption("product_service");
+  await editor.getByRole("combobox", { name: "Value" }).selectOption({ label: "Speech Analytics" });
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(list.getByRole("heading", { name: /Unclassified/ })).toHaveCount(0);
+  await page.reload();
+  await expect(list.getByRole("heading", { name: /Client Delivery/ })).toBeVisible();
+  await expect(list.getByTestId("projects-asana-row")).toHaveCount(2);
+  await expect(list.getByRole("heading", { name: /Unclassified/ })).toHaveCount(0);
+});
+
 for (const rejectWrite of [false, true]) {
   test(`Apply filters the projects immediately and ${rejectWrite ? "reports a failed save" : "persists after reload"}`, async ({ page }) => {
     if (rejectWrite) await page.evaluate(() => localStorage.setItem("reject-view-write", "1"));

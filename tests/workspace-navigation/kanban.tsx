@@ -8,7 +8,7 @@ import "../../src/index.css";
 
 const params = new URLSearchParams(location.search);
 setLocale(params.has("es") ? "es" : "en");
-const project = { id: "fixture", title: "Sample project" };
+const project = { id: "fixture", title: "Sample project", workCategory: "Client Delivery", serviceLine: "RPA" };
 const tasks = [
   { id: "epic", title: "New customer portal", status: "backlog", workItemType: "epic" },
   { id: "feature", title: "Customer onboarding", status: "in_progress", workItemType: "feature", parentId: "epic", description: "Guide new customers from invitation to their first request." },

@@ -30,6 +30,7 @@ import type { WorkLane } from "../../lib/projectPortfolio";
 import { GroupedItemsList } from "../lists/GroupedItemsList";
 import { WorkHistoryTools } from "../../components/WorkHistoryTools";
 import { clearDoneForce, isDoneWorkItem, setDoneViewAsks, useRevealDone, viewAsksForDone } from "../../lib/doneVisibility";
+import { isClassificationField, PROJECT_CLASSIFICATION_FIELDS, type ClassifiedProject } from "../../lib/projectClassification";
 
 const LIST_LANG_KEY = "certoListLanguage";
 
@@ -107,7 +108,7 @@ export function MyWorkViewsSurface({
   tasks: TaskRow[];
   actorId: string;
   workspaceId: string;
-  projects?: Array<{ id: string; title?: string; name?: string }>;
+  projects?: Array<ClassifiedProject & { title?: string; name?: string }>;
   members?: WorkspaceMember[];
   actorEmail?: string;
   actorMemberId?: string | null;
@@ -143,12 +144,14 @@ export function MyWorkViewsSurface({
         actorId,
         workspaceId,
         projects,
+        classificationHierarchy: [...(listBody.hierarchyTasks || []) as TaskRow[], ...tasks],
+        translate: (en, es) => localize(locale, en, es),
         members,
         onUpdateTask,
         onOpenCollab,
         onDuplicate,
       }),
-    [actorId, workspaceId, projects, members, onUpdateTask, onOpenCollab, onDuplicate],
+    [actorId, workspaceId, projects, members, onUpdateTask, onOpenCollab, onDuplicate, locale, listBody.hierarchyTasks, tasks],
   );
   const defaultView = useMemo(() => adapter.defaultView(surface), [adapter]);
   const systemViews = useMemo(
@@ -161,11 +164,6 @@ export function MyWorkViewsSurface({
   const [boardView, setBoardView] = useState(false);
   const canShowBoard = !listRenderer;
   const renderBoard = canShowBoard && boardView;
-  const renderGroupedList = groupedLook && !listRenderer && !renderBoard;
-  useEffect(() => {
-    onGroupedListChange?.(renderGroupedList);
-    return () => onGroupedListChange?.(false);
-  }, [onGroupedListChange, renderGroupedList]);
   const [activeId, setActiveId] = useState(defaultView.id);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [customizerSection, setCustomizerSection] = useState<CustomizerSection>("customize");
@@ -218,6 +216,11 @@ export function MyWorkViewsSurface({
 
   const selectedView = views.find((view) => view.id === activeId) || defaultView;
   const active = useMemo(() => normalizeTaskView(previewView?.id === selectedView.id ? previewView : selectedView), [previewView, selectedView]);
+  const renderGroupedList = groupedLook && !listRenderer && !renderBoard && !isClassificationField(active.groupBy);
+  useEffect(() => {
+    onGroupedListChange?.(renderGroupedList);
+    return () => onGroupedListChange?.(false);
+  }, [onGroupedListChange, renderGroupedList]);
 
   const appliedResult = useMemo(
     () => {
@@ -524,7 +527,7 @@ export function MyWorkViewsSurface({
           open={customizerOpen}
           section={customizerSection}
           showQuickActions={false}
-          columnIds={["title", "type", "status", "priority", "assignee", "due", "sprint", "project", "tags", "delivery", "client", "category", "phase", "gtd", "action_board"]}
+          columnIds={["title", "type", "status", "priority", "assignee", "due", "sprint", "project", "tags", "delivery", "client", "category", "phase", "gtd", "action_board", ...PROJECT_CLASSIFICATION_FIELDS]}
           customizeColumnIds={["title", "status", "priority", "assignee", "due", "sprint", "project", "tags", "delivery", "client", "category", "phase", "gtd", "action_board"]}
           view={active}
         />

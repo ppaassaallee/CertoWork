@@ -75,6 +75,10 @@ import {
   writeMyWorkSectionOrder,
 } from "../lib/myWorkSectionOrder";
 import { itemGroupForView, rowActionsForView } from "../lib/myWorkSavedView";
+import {
+  classificationKey, classificationOptions, isClassificationField, makeItemProjectResolver,
+  CLASSIFICATION_NO_PROJECT, CLASSIFICATION_UNAVAILABLE,
+} from "../lib/projectClassification";
 import type { SavedView } from "../lib/views/types";
 import { PRODUCT_PHASES, WORK_CATEGORIES, productPhase, workCategory } from "../lib/workClassification";
 import {
@@ -3577,29 +3581,46 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     }, {});
   }, [effectiveGroupBy, filtered, projects, tags, tasks]);
 
+  const classificationGroup = isMyWork && isClassificationField(savedView?.groupBy) ? savedView.groupBy : null;
   const myWorkSections = useMemo(() => {
     if (!isMyWork || effectiveGroupBy !== "project") return [];
+    const scopeProjects = projects.filter((project) => !project.workspaceId || project.workspaceId === workspaceId);
+    const byId = new Map(scopeProjects.map((project) => [String(project.id), project]));
+    const projectForItem = classificationGroup ? makeItemProjectResolver(parentPool, workspaceId) : null;
+    const labels = classificationGroup
+      ? new Map(classificationOptions(scopeProjects, classificationGroup, (en, es) => localize(locale, en, es), true)
+        .map(({ id, label }, index) => [id, { label, index }]))
+      : null;
     // Titles are not unique. Group by immutable project id so two projects with
     // the same name never share a drop target or move one another's items.
     const byProject = groupMyWorkSections(filtered, (item) => {
+      if (projectForItem) return projectForItem(item);
       const root = hierarchyRoot(item, parentPool);
       return root?.projectId || item.projectId;
     });
     const sections = [...byProject].map(([id, items]) => {
-      const match = projects.find((project) => String(project.id) === id && String(project.status || "").toLowerCase() !== "deleted");
+      const project = byId.get(id);
+      const match = project && String(project.status || "").toLowerCase() !== "deleted" ? project : null;
+      const categoryKey = classificationGroup
+        ? project ? classificationKey(project, classificationGroup) : id === NO_PROJECT_SECTION ? CLASSIFICATION_NO_PROJECT : CLASSIFICATION_UNAVAILABLE
+        : null;
+      const category = categoryKey ? labels?.get(categoryKey) : undefined;
       return {
         id,
-        label: id === NO_PROJECT_SECTION ? NO_PROJECT_LABEL : match ? projectTitle(match) : "Unknown project",
+        label: id === NO_PROJECT_SECTION ? NO_PROJECT_LABEL : match ? projectTitle(match) : localize(locale, "Project unavailable", "Proyecto no disponible"),
         projectId: id === NO_PROJECT_SECTION ? null : match ? id : null,
         canReceive: id === NO_PROJECT_SECTION || Boolean(match),
+        categoryKey,
+        category,
         items,
       };
     });
-    if (!sections.some((section) => section.id === NO_PROJECT_SECTION)) {
-      sections.push({ id: NO_PROJECT_SECTION, label: NO_PROJECT_LABEL, projectId: null, canReceive: true, items: [] });
+    if (!classificationGroup && !sections.some((section) => section.id === NO_PROJECT_SECTION)) {
+      sections.push({ id: NO_PROJECT_SECTION, label: NO_PROJECT_LABEL, projectId: null, canReceive: true, categoryKey: null, category: undefined, items: [] });
     }
-    return orderSections(sections, sectionOrder);
-  }, [effectiveGroupBy, filtered, isMyWork, parentPool, projects, sectionOrder]);
+    const ordered = orderSections(sections, sectionOrder);
+    return classificationGroup ? ordered.sort((a, b) => (a.category?.index ?? 0) - (b.category?.index ?? 0)) : ordered;
+  }, [effectiveGroupBy, filtered, isMyWork, parentPool, projects, sectionOrder, classificationGroup, workspaceId, locale]);
 
   const renderBoardCard = (item: any) => {
     const kind = workItemKind(item);
@@ -5634,23 +5655,28 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
             />
           ) : effectiveGroupBy === "hierarchy" ? renderHierarchy() : (
             <div className="do-items-groups">
-              {(isMyWork && effectiveGroupBy === "project" ? myWorkSections.map((section) => {
+              {(isMyWork && effectiveGroupBy === "project" ? myWorkSections.map((section, index) => {
                 const group = section.label;
                 const items = section.items;
                 const collapsed = collapsedGroups.includes(section.id);
                 return (
+                  <Fragment key={section.id}>
+                  {section.category && section.categoryKey !== myWorkSections[index - 1]?.categoryKey && (
+                    <h3 className="do-project-classification-heading">{section.category.label}</h3>
+                  )}
                   <section
                     className={`do-items-group${dragOverSectionId === section.id ? " is-section-over" : ""}`}
                     data-section-id={section.id}
                     data-testid="my-work-project-section"
                     key={section.id}
                     onDragOver={(event) => {
-                      if (!dragRef.current) return;
+                      if (classificationGroup || !dragRef.current) return;
                       event.preventDefault();
                       setDragOverSectionId(section.id);
                     }}
                     onDragLeave={() => setDragOverSectionId((current) => current === section.id ? null : current)}
                     onDrop={(event) => {
+                      if (classificationGroup) return;
                       event.preventDefault();
                       const drag = dragFromEvent(event);
                       setDragOverSectionId(null);
@@ -5678,7 +5704,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                     }}
                   >
                     <div className="do-items-section-head do-my-work-section-head">
-                      <button
+                      {!classificationGroup && <button
                         aria-label={`Drag to reorder ${group}`}
                         className="do-items-drag-handle"
                         data-testid="my-work-section-drag"
@@ -5693,7 +5719,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                         type="button"
                       >
                         <GripVertical size={14} />
-                      </button>
+                      </button>}
                       <button className="do-items-section-toggle" onClick={() => toggleGroup(section.id)} type="button">
                         <ChevronDown className={collapsed ? "is-collapsed" : ""} size={13} />
                         <strong>{group}</strong>
@@ -5705,6 +5731,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                       <p className="do-items-section-empty">Drop an item here to remove it from its project.</p>
                     )}
                   </section>
+                  </Fragment>
                 );
               }) : Object.entries(grouped).sort(([left], [right]) => {
                 const leftIndex = groupSortIndex(effectiveGroupBy, left);

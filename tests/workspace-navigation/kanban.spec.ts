@@ -36,3 +36,26 @@ test("My Work offers the same compact board in Spanish without indenting standal
   await page.getByRole("button", { name: "Lista", exact: true }).click();
   await expect(page.getByTestId("kanban-board")).toHaveCount(0);
 });
+
+test("My Work keeps the project and its Epic visible when grouped by project type in Spanish", async ({ page }) => {
+  await page.route(/\/src\/lib\/views\/storage\.ts(?:\?|$)/, (route) =>
+    route.fulfill({ contentType: "application/javascript", body: `
+      export async function listViews() { return []; }
+      export async function createView(value) { return { ...value, id: "fixture-view", isDefault: false }; }
+      export async function updateView(id, patch) { return { ...patch, id }; }
+      export function nextPersonalViewName() { return "Mi vista"; }
+      export async function persistDefaultCopy(value) { return createView(value); }
+      export function getLastUsedViewId() { return null; }
+      export async function setLastUsedView() {}
+    ` }),
+  );
+  await page.goto(`${fixture}?my-work&es`);
+  await page.getByTestId("views-group").click();
+  const editor = page.getByTestId("views-customizer");
+  await editor.getByRole("combobox").selectOption({ label: "Tipo de proyecto" });
+  await editor.getByRole("button", { name: "Aplicar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Entrega a clientes" })).toBeVisible();
+  const project = page.getByTestId("my-work-project-section").filter({ hasText: "Sample project" });
+  await expect(project).toContainText("New customer portal");
+  await expect(page.getByRole("heading", { name: "Sin proyecto" })).toHaveCount(0);
+});
