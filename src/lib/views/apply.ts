@@ -10,6 +10,7 @@ import type {
 import type { RecordValue } from "../tables/types";
 import { isTodayTask } from "../appleWidget";
 import { isThisWeekTask } from "../myWorkItems";
+import { requestedRemovedStatuses, visibleForLifecycle } from "./lifecycle";
 
 function todayKey(now: Date): string {
   const y = now.getFullYear();
@@ -280,7 +281,10 @@ export function applyView<Row>(
   ctx: ApplyContext,
 ): ApplyResult<Row> {
   const now = ctx.now || new Date();
+  const checkLifecycle = adapter.kind === "task" || adapter.kind === "project";
+  const requested = [...requestedRemovedStatuses(view.filters), ...(ctx.includeRemovedStatuses || [])];
   let next = rows.filter((row) =>
+    (!checkLifecycle || visibleForLifecycle(row, requested)) &&
     view.filters.every((rule) => matchesFilter(row, rule, adapter, ctx, now)),
   );
   next = sortRows(next, adapter, view);

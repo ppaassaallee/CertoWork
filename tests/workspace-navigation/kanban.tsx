@@ -16,6 +16,16 @@ const tasks = [
   { id: "sub", title: "Write invitation copy", status: "todo", workItemType: "subtask", parentId: "pbi" },
   { id: "standalone", title: "Review competitor portals", status: "backlog", workItemType: "pbi" },
 ].map(item => ({ ...item, projectId: project.id }));
+const archivedProject = { id: "archived", title: "Retired project", status: "archived" };
+const historyTasks = [
+  { id: "old-epic", title: "Archived epic", status: "archived", workItemType: "epic", projectId: project.id },
+  { id: "old-feature", title: "Deleted feature", status: "todo", deletedAt: "2026-12-12", workItemType: "feature", projectId: project.id },
+  { id: "hidden-pbi", title: "Open item in retired project", status: "todo", workItemType: "pbi", projectId: archivedProject.id },
+  { id: "orphan-1", title: "Loose item one", status: "todo", workItemType: "pbi", projectId: "missing-1" },
+  { id: "orphan-2", title: "Loose item two", status: "todo", workItemType: "pbi", projectId: "missing-2" },
+];
+const myProjects = params.has("history") ? [project, archivedProject] : [project];
+const myTasks = params.has("history") ? [...tasks, ...historyTasks] : tasks;
 const noop = () => undefined;
 
 function Fixture() {
@@ -24,8 +34,8 @@ function Fixture() {
   return <main style={{ height: "100dvh", overflow: "auto" }}>
     <output data-testid="selected-card">{selectedItemId}</output>
     {params.has("my-work")
-      ? <MyWorkViewsSurface actorId="fixture-user" workspaceId="fixture-workspace" projects={[project]} tasks={tasks}
-          listBody={{ ...actions, hierarchyTasks: tasks }} onUpdateTask={noop} />
+      ? <MyWorkViewsSurface actorId="fixture-user" workspaceId="fixture-workspace" projects={myProjects} tasks={myTasks}
+          listBody={{ ...actions, hierarchyTasks: myTasks }} onUpdateTask={noop} />
       : <WorkItemsCenter activeProject={project} projects={[project]} tasks={tasks} forceMode="kanban"
           {...actions} onUpdateTask={noop} />}
   </main>;

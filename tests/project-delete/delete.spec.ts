@@ -24,8 +24,10 @@ test("default and Clear all hide deleted; acknowledged soft deletion stays remov
   await expect(list).toContainText("Live project");
   await expect(list).not.toContainText("Deleted project");
   await expect(list).not.toContainText("Tombstone project");
+  await expect(list).not.toContainText("Archived project");
   await page.getByRole("button", { name: "Clear portfolio filters", exact: true }).click();
   await expect(list).toContainText("Completed project");
+  await expect(list).not.toContainText("Archived project");
   await expect(list).not.toContainText("Deleted project");
   await expect(list).not.toContainText("Tombstone project");
   await page.getByRole("button", { name: "Move fixture to Deleted", exact: true }).click();
@@ -34,6 +36,22 @@ test("default and Clear all hide deleted; acknowledged soft deletion stays remov
   await expect(list).not.toContainText("Live project");
   await page.getByRole("button", { name: "Restore fixture project" }).click();
   await expect(list).toContainText("Live project");
+});
+test("explicit Archived filters work and Default hides the archive again", async ({ page }) => {
+  const list = page.getByTestId("projects-asana-list");
+  await page.getByTestId("views-filter").click();
+  const editor = page.getByTestId("views-customizer");
+  await editor.getByRole("combobox", { name: "Field" }).selectOption("status");
+  await editor.getByRole("combobox", { name: "Value" }).selectOption("archived");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(list.getByRole("button", { name: "Open Archived project" })).toBeVisible();
+  await expect(list).not.toContainText("Live project");
+  await page.getByRole("button", { name: "Default", exact: true }).click();
+  await expect(list).not.toContainText("Archived project");
+  await expect(list).toContainText("Live project");
+  await page.getByTestId("projects-more-filters").click();
+  await page.getByTestId("projects-advanced-filters").getByRole("button", { name: "Archived", exact: true }).click();
+  await expect(list.getByRole("button", { name: "Open Archived project" })).toBeVisible();
 });
 test("saved Deleted view is explicit and Default exits trash", async ({ page }) => {
   const list = page.getByTestId("projects-asana-list");

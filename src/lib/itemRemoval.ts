@@ -3,26 +3,21 @@ import { isCertoRunItem } from "./certoRun/item";
 /** Soft-removed work items stay restorable and stay out of normal lists. */
 
 export const REMOVED_WORK_STATUSES = ["archived", "deleted"] as const;
+export type RemovedStatus = (typeof REMOVED_WORK_STATUSES)[number];
 export const UNDO_WINDOW_MS = 10_000;
 export const SOFT_DELETE_MS = 30 * 24 * 60 * 60 * 1000;
 
-function removalRecord(item: unknown) {
-  if (!item || typeof item !== "object") return { status: "", deletedAt: undefined as unknown, archived: false, deleted: false };
-  const record = item as { status?: unknown; deletedAt?: unknown; archived?: unknown; deleted?: unknown };
-  return {
-    status: String(record.status || "").toLowerCase(),
-    deletedAt: record.deletedAt,
-    archived: Boolean(record.archived),
-    deleted: Boolean(record.deleted),
-  };
+export function removedLifecycleStatus(item: unknown): RemovedStatus | null {
+  if (!item || typeof item !== "object") return null;
+  const record = item as { status?: unknown; deletedAt?: unknown; archivedAt?: unknown; archived?: unknown; deleted?: unknown };
+  const status = String(record.status || "").trim().toLowerCase();
+  if (record.deletedAt || record.deleted || status === "deleted") return "deleted";
+  if (record.archived || status === "archived" || (!status && record.archivedAt)) return "archived";
+  return null;
 }
 
 export function isRemovedWorkItem(item: unknown) {
-  const record = removalRecord(item);
-  return REMOVED_WORK_STATUSES.includes(record.status as (typeof REMOVED_WORK_STATUSES)[number])
-    || Boolean(record.deletedAt)
-    || record.archived
-    || record.deleted;
+  return removedLifecycleStatus(item) !== null;
 }
 
 /** Live lists, search, and calendars omit soft-deleted rows. Trash asks for them explicitly. */
@@ -35,8 +30,8 @@ export function visibleWorkItems<T>(items: readonly T[]): T[] {
  * Every other status filter, including Done and Backlog, hides them.
  */
 export function removedItemMatchesStatus(item: unknown, statusFilter: string) {
-  if (!isRemovedWorkItem(item)) return true;
-  return statusFilter === removalRecord(item).status;
+  const removed = removedLifecycleStatus(item);
+  return !removed || statusFilter === removed;
 }
 
 export function softDeletePatch(previousStatus: unknown, now = Date.now()) {
@@ -59,6 +54,8 @@ export function restoreItemPatch(previousStatus: unknown) {
     deletedAt: null,
     purgeAfter: null,
     archivedAt: null,
+    archived: false,
+    deleted: false,
   };
 }
 

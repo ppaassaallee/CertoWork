@@ -23,14 +23,16 @@ import { localize } from "../../lib/localize";
 import { useLocale } from "../../lib/useLocale";
 import { normalizeTaskView } from "../../lib/views/filterDraft";
 import { actorEquivalentMemberIds } from "../../lib/myWorkItems";
-import { isRemovedWorkItem } from "../../lib/itemRemoval";
+import { removedLifecycleStatus } from "../../lib/itemRemoval";
+import { requestedRemovedStatuses } from "../../lib/views/lifecycle";
 import type { WorkspaceMember } from "../../lib/workspaceCollaboration";
 import { WorkItemsCenter } from "../../components/WorkItemsCenter";
 import type { WorkLane } from "../../lib/projectPortfolio";
 import { GroupedItemsList } from "../lists/GroupedItemsList";
 import { WorkHistoryTools } from "../../components/WorkHistoryTools";
 import { clearDoneForce, isDoneWorkItem, setDoneViewAsks, useRevealDone, viewAsksForDone } from "../../lib/doneVisibility";
-import { isClassificationField, PROJECT_CLASSIFICATION_FIELDS, type ClassifiedProject } from "../../lib/projectClassification";
+import { isClassificationField, makeItemProjectResolver, PROJECT_CLASSIFICATION_FIELDS, type ClassifiedProject } from "../../lib/projectClassification";
+import { workStatusLabel } from "../../lib/workStatuses";
 
 const LIST_LANG_KEY = "certoListLanguage";
 
@@ -162,8 +164,9 @@ export function MyWorkViewsSurface({
   const [previewView, setPreviewView] = useState<SavedView | null>(null);
   const [groupedLook, setGroupedLook] = useState(() => listLanguageOn());
   const [boardView, setBoardView] = useState(false);
+  const [archivedWorkspace, setArchivedWorkspace] = useState("");
+  const showArchivedProjects = !!workspaceId && archivedWorkspace === workspaceId;
   const canShowBoard = !listRenderer;
-  const renderBoard = canShowBoard && boardView;
   const [activeId, setActiveId] = useState(defaultView.id);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [customizerSection, setCustomizerSection] = useState<CustomizerSection>("customize");
@@ -216,6 +219,8 @@ export function MyWorkViewsSurface({
 
   const selectedView = views.find((view) => view.id === activeId) || defaultView;
   const active = useMemo(() => normalizeTaskView(previewView?.id === selectedView.id ? previewView : selectedView), [previewView, selectedView]);
+  const requestedHistory = useMemo(() => requestedRemovedStatuses(active.filters), [active.filters]);
+  const renderBoard = canShowBoard && boardView && requestedHistory.length === 0;
   const renderGroupedList = groupedLook && !listRenderer && !renderBoard && !isClassificationField(active.groupBy);
   useEffect(() => {
     onGroupedListChange?.(renderGroupedList);
@@ -224,16 +229,22 @@ export function MyWorkViewsSurface({
 
   const appliedResult = useMemo(
     () => {
-      const wantsRemoved = active.filters.some(
-        (rule) => rule.columnId === "status" && (rule.value === "deleted" || rule.value === "archived"),
-      );
-      const source = wantsRemoved ? tasks : tasks.filter((task) => !isRemovedWorkItem(task));
+      const hiddenProjects = new Set(projects.filter((project) => {
+        const status = removedLifecycleStatus(project);
+        return status === "deleted" || (status === "archived" && !showArchivedProjects);
+      }).map((project) => project.id));
+      const projectForItem = makeItemProjectResolver([...(listBody.hierarchyTasks || []) as TaskRow[], ...tasks], workspaceId);
+      const source = hiddenProjects.size ? tasks.filter((task) => {
+        if (!hiddenProjects.has(projectForItem(task))) return true;
+        const removed = removedLifecycleStatus(task);
+        return removed !== null && requestedHistory.includes(removed);
+      }) : tasks;
       return applyView(source, adapter, active, {
         userId: actorId,
         memberIds: meMemberIds,
       });
     },
-    [tasks, adapter, active, actorId, meMemberIds],
+    [tasks, adapter, active, actorId, meMemberIds, projects, workspaceId, listBody.hierarchyTasks, requestedHistory, showArchivedProjects],
   );
   const appliedRows = appliedResult.rows;
   const doneScope = "my-work";
@@ -245,19 +256,23 @@ export function MyWorkViewsSurface({
   }, [asksForDone, active.id]);
   const listedRows = revealDone ? appliedRows : appliedRows.filter((row) => !isDoneWorkItem(row));
   const historyTools = <WorkHistoryTools rows={appliedRows} scope={doneScope} />;
-  const toGroupedItem = (row: TaskRow) => ({
-    id: row.id,
-    title: String(row.title || row.name || "Untitled"),
-    status: String(row.status || "Backlog"),
-    priority: row.priority != null ? String(row.priority) : undefined,
-    projectName: projects.find((project) => project.id === row.projectId)?.title ||
-      projects.find((project) => project.id === row.projectId)?.name,
-    due: row.dueDate ? String(row.dueDate) : row.due ? String(row.due) : null,
-    assignees: Array.isArray(row.assignees)
-      ? row.assignees.map((assignee: unknown) => String(assignee))
-      : row.assigneeId ? [String(row.assigneeId)] : [],
-    monoId: String(row.key || row.id).slice(0, 8),
-  });
+  const toGroupedItem = (row: TaskRow) => {
+    const project = projects.find((entry) => entry.id === row.projectId);
+    const projectName = project?.title || project?.name;
+    const removedProject = removedLifecycleStatus(project);
+    return {
+      id: row.id,
+      title: String(row.title || row.name || "Untitled"),
+      status: removedLifecycleStatus(row) || String(row.status || "Backlog"),
+      priority: row.priority != null ? String(row.priority) : undefined,
+      projectName: projectName && removedProject ? `${projectName} · ${workStatusLabel(removedProject)}` : projectName,
+      due: row.dueDate ? String(row.dueDate) : row.due ? String(row.due) : null,
+      assignees: Array.isArray(row.assignees)
+        ? row.assignees.map((assignee: unknown) => String(assignee))
+        : row.assigneeId ? [String(row.assigneeId)] : [],
+      monoId: String(row.key || row.id).slice(0, 8),
+    };
+  };
 
   const ensurePersisted = async (next: SavedView): Promise<SavedView> => {
     if (next.isDefault || next.id.startsWith("default:") || next.id.startsWith("system:")) {
@@ -398,7 +413,7 @@ export function MyWorkViewsSurface({
         <div className="do-my-work-layout-bar">
           {canShowBoard && <div aria-label={localize(locale, "My Work layout", "Vista de Mi trabajo")} className="do-my-work-layout-switch" role="group">
             <button aria-pressed={!renderBoard} onClick={() => setBoardView(false)} type="button">{localize(locale, "List", "Lista")}</button>
-            <button aria-pressed={renderBoard} onClick={() => setBoardView(true)} type="button">{localize(locale, "Board", "Tablero")}</button>
+            <button aria-pressed={renderBoard} disabled={requestedHistory.length > 0} onClick={() => setBoardView(true)} type="button">{localize(locale, "Board", "Tablero")}</button>
           </div>}
           {!renderBoard && <button
             onClick={() => {
@@ -426,6 +441,18 @@ export function MyWorkViewsSurface({
             {groupedLook ? localize(locale, "Classic list", "Lista clásica") : localize(locale, "Grouped list", "Lista agrupada")}
           </button>}
         </div>
+        {projects.some((project) => removedLifecycleStatus(project) === "archived") && (
+          <button
+            aria-pressed={showArchivedProjects}
+            className="cw-btn cw-btn-ghost cw-btn-sm"
+            onClick={() => setArchivedWorkspace(showArchivedProjects ? "" : workspaceId)}
+            type="button"
+          >
+            {showArchivedProjects
+              ? localize(locale, "Hide archived projects", "Ocultar proyectos archivados")
+              : localize(locale, "Show archived projects", "Mostrar proyectos archivados")}
+          </button>
+        )}
         {renderGroupedList ? (
           <GroupedItemsList
             density={active.density === "compact" ? "compact" : "regular"}

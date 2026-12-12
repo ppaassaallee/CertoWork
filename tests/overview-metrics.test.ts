@@ -4,12 +4,29 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  buildMyWorkOverview,
   buildProjectOverview,
   countCompletedVsPriorMonth,
   isExecutableItem,
   itemStageForOverview,
   projectDateRange,
 } from "../src/features/overview/useOverviewData";
+
+test("My Work overview ignores removed projects, including items linked through a parent", () => {
+  const overview = buildMyWorkOverview({
+    actor: { userId: "me" },
+    workspaceId: "ws",
+    now: new Date("2026-12-12T12:00:00Z"),
+    projects: [{ id: "archived", status: "archived" }, { id: "live", status: "active" }],
+    tasks: [
+      { id: "parent", status: "todo", projectId: "archived", workspaceId: "ws" },
+      { id: "hidden", status: "todo", parentId: "parent", assigneeIds: ["me"], workspaceId: "ws" },
+      { id: "visible", status: "todo", projectId: "live", dueDate: "2026-12-14", assigneeIds: ["me"], workspaceId: "ws" },
+    ],
+  });
+  assert.equal(overview.kpis.find((kpi) => kpi.id === "assigned")?.value, 1);
+  assert.deepEqual(overview.upcoming.map((item) => item.id), ["visible"]);
+});
 
 function walk(dir: string, files: string[] = []) {
   for (const name of readdirSync(dir)) {

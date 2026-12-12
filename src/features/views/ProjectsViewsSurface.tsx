@@ -33,7 +33,9 @@ import { memberPublicLabel } from "../../lib/workspaceCollaboration";
 import { isSpanish } from "../../lib/i18n";
 import { useLocale } from "../../lib/useLocale";
 import { localize } from "../../lib/localize";
-import { projectLifecycleStatus, viewRequestsDeletedProjects } from "../../lib/projectVisibility";
+import { projectLifecycleStatus } from "../../lib/projectVisibility";
+import type { RemovedStatus } from "../../lib/itemRemoval";
+import { requestedRemovedStatuses } from "../../lib/views/lifecycle";
 import { classificationKey, isClassificationField, projectClassificationVisibleFields, type ClassifiedProject } from "../../lib/projectClassification";
 
 type ProjectMember = {
@@ -123,7 +125,8 @@ export function ProjectsViewsSurface({
   selectedIds,
   onSelectionChange,
   ctxExtras: _ctxExtras,
-  onDeletedViewChange,
+  onRemovedViewChange,
+  includeRemovedStatuses,
   onVisibleCountChange,
 }: {
   projects: ProjectRow[];
@@ -141,7 +144,8 @@ export function ProjectsViewsSurface({
   selectedIds?: string[];
   onSelectionChange?(ids: string[]): void;
   ctxExtras?: Partial<ActionContext>;
-  onDeletedViewChange?: (requested: boolean) => void;
+  onRemovedViewChange?: (requested: RemovedStatus[]) => void;
+  includeRemovedStatuses?: readonly RemovedStatus[];
   onVisibleCountChange?: (count: number) => void;
 }) {
   const surface: Surface = "projects-list";
@@ -229,16 +233,16 @@ export function ProjectsViewsSurface({
     active.layout === "table" ? { ...active, layout: "list" } : active;
 
   const applied = useMemo(
-    () => applyView(projects, adapter, listView, { userId: actorId }),
-    [projects, adapter, listView, actorId],
+    () => applyView(projects, adapter, listView, { userId: actorId, includeRemovedStatuses }),
+    [projects, adapter, listView, actorId, includeRemovedStatuses],
   );
-  const requestsDeleted = viewRequestsDeletedProjects(listView.filters);
+  const requested = useMemo(() => requestedRemovedStatuses(active.filters), [active.filters]);
   const classificationFields = projectClassificationVisibleFields(listView.columns);
   const classificationLabels = new Map(classificationFields.map((field) => [
     field, new Map(adapter.columns.find((col) => col.id === field)?.options?.().map((option) => [option.id, option.label]) || []),
   ]));
   const renderGroups = isClassificationField(listView.groupBy);
-  useEffect(() => { onDeletedViewChange?.(requestsDeleted); }, [requestsDeleted, onDeletedViewChange]);
+  useEffect(() => { onRemovedViewChange?.(requested); }, [requested, onRemovedViewChange]);
   useEffect(() => { onVisibleCountChange?.(applied.rows.length); }, [applied.rows.length, onVisibleCountChange]);
 
   const selected = useMemo(() => new Set(selectedIds || []), [selectedIds]);

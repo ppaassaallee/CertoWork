@@ -11,6 +11,7 @@ import { localize } from "../lib/localize";
 import { useLocale } from "../lib/useLocale";
 import { ProjectClassificationDialog, ProjectClassificationEditor } from "./ProjectClassificationEditor";
 import { classificationFieldLabel, classificationValue } from "../lib/projectClassification";
+import { REMOVED_WORK_STATUSES, isRemovedWorkItem, type RemovedStatus } from "../lib/itemRemoval";
 import { matchesPortfolioLifecycle } from "../lib/projectVisibility";
 import { useMobileCore } from "../hooks/useMobileCore";
 import {
@@ -5470,16 +5471,19 @@ function ProjectCommandCenterInner({
   const locale = useLocale();
   const tr = (en: string, es: string) => localize(locale, en, es);
   const [filter, setFilter] = useState("active");
-  const [savedViewRequestsDeleted, setSavedViewRequestsDeleted] = useState(false);
+  const [savedViewRemoved, setSavedViewRemoved] = useState<RemovedStatus[]>([]);
   const [visibleViewCount, setVisibleViewCount] = useState<number | null>(null);
   const [statusFilters, setStatusFilters] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
-      return JSON.parse(window.localStorage.getItem("certo-project-status-filters") || "[]");
+      const stored: unknown = JSON.parse(window.localStorage.getItem("certo-project-status-filters") || "[]");
+      // Legacy toolbar choices must not silently reopen history on entry.
+      return Array.isArray(stored) ? stored.filter((value) => typeof value === "string" && value !== "archived" && value !== "deleted") : [];
     } catch {
       return [];
     }
   });
+  const toolbarRemoved = useMemo(() => REMOVED_WORK_STATUSES.filter((status) => statusFilters.includes(status) || filter === status), [filter, statusFilters]);
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState("active");
   const [bulkStage, setBulkStage] = useState<DeliveryStage>("build");
@@ -5532,7 +5536,8 @@ function ProjectCommandCenterInner({
   const [_archiveConfirmId, _setArchiveConfirmId] = useState<string | null>(null);
   const [_expandedId, _setExpandedId] = useState<string | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const tasksByProject = useMemo(() => groupByProjectId(tasks), [tasks]);
+  const livePortfolioTasks = useMemo(() => tasks.filter((task) => !isRemovedWorkItem(task)), [tasks]);
+  const tasksByProject = useMemo(() => groupByProjectId(livePortfolioTasks), [livePortfolioTasks]);
   const risksByProject = useMemo(() => groupByProjectId(risks), [risks]);
   const tasksFor = (projectId: string) =>
     tasksByProject.get(projectId) ?? EMPTY_PROJECT_TASKS;
@@ -5630,7 +5635,7 @@ function ProjectCommandCenterInner({
           tasksFor(project.id),
           risksFor(project.id),
         );
-        const matchesFilter = matchesPortfolioLifecycle(project, filter, statusFilters, view === "overview" && savedViewRequestsDeleted);
+        const matchesFilter = matchesPortfolioLifecycle(project, filter, statusFilters, view === "overview" ? savedViewRemoved : []);
         const matchesStage =
           stageFilter === "all" || deliveryStage(project) === stageFilter;
         const matchesPhase =
@@ -5676,7 +5681,7 @@ function ProjectCommandCenterInner({
       statusFilters,
       filter,
       view,
-      savedViewRequestsDeleted,
+      savedViewRemoved,
       stageFilter,
       phaseFilter,
       healthFilter,
@@ -7148,14 +7153,15 @@ function ProjectCommandCenterInner({
               onOpenBrief={onOpenProject}
               onOpenProject={onOpenProject}
               onOpenSummary={onOpenProject}
-              onDeletedViewChange={setSavedViewRequestsDeleted}
+              onRemovedViewChange={setSavedViewRemoved}
+              includeRemovedStatuses={toolbarRemoved}
               onVisibleCountChange={setVisibleViewCount}
               onSelectionChange={setSelectedProjectIds}
               onUpdateProject={onUpdateProject}
               projects={sortedFiltered as Array<Record<string, unknown> & { id: string }>}
               risks={risks}
               selectedIds={selectedProjectIds}
-              tasks={tasks}
+              tasks={livePortfolioTasks}
               workspaceId={workspaceId || String(projects[0]?.workspaceId || "")}
             />
           ) : view === "economics" && canViewFinance ? (

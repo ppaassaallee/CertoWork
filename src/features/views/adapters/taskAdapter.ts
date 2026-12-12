@@ -12,7 +12,8 @@ import { localDateKey } from "../../../lib/dayplan/types";
 import { ancestorCandidateIds } from "../../../lib/itemHierarchy";
 import { t } from "../../../lib/i18n";
 import { toDateKey } from "../../../shared/formatDate";
-import { canonicalWorkStatus, WORK_STATUSES } from "../../../lib/workStatuses";
+import { canonicalWorkStatus, workStatusLabel, WORK_STATUSES } from "../../../lib/workStatuses";
+import { removedLifecycleStatus } from "../../../lib/itemRemoval";
 import {
   classificationColumns, classificationKey, makeItemProjectResolver,
   CLASSIFICATION_NO_PROJECT, CLASSIFICATION_UNAVAILABLE, type ClassifiedProject,
@@ -82,7 +83,7 @@ function addDaysIso(days: number): string {
 export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> {
   const projectLabel = (id: string) => {
     const project = (deps.projects || []).find((entry) => entry.id === id);
-    return project ? String(project.title || project.name || id) : id;
+    return project ? String(project.title || project.name || "") : "";
   };
 
   const columns: ColumnDef<TaskRow>[] = [
@@ -126,13 +127,14 @@ export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> 
       groupable: true,
       filterable: true,
       width: 120,
-      read: (row) => canonicalWorkStatus({ status: readString(row, ["status"]) }),
+      read: (row) => removedLifecycleStatus(row) || canonicalWorkStatus({ status: readString(row, ["status"]) }),
       write: async (row, value) => {
         await deps.onUpdateTask(row.id, statusPatch(row, canonicalWorkStatus({ status: String(value || "backlog") })));
       },
       options: () => [
         ...WORK_STATUSES.map((status) => ({ id: status.key, label: status.label, tone: "neutral" as const })),
-        { id: "archived", label: t("views.action.archive"), tone: "neutral" },
+        { id: "archived", label: workStatusLabel("archived"), tone: "neutral" },
+        { id: "deleted", label: workStatusLabel("deleted"), tone: "danger" },
       ],
     },
     {
