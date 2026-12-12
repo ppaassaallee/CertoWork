@@ -196,6 +196,7 @@ import {
   parentLinkPatch,
   sortHierarchyForest,
   sortHierarchySiblings,
+  treeNodeKey,
   wouldCreateHierarchyCycle,
 } from "../lib/itemHierarchy";
 import {
@@ -1455,8 +1456,6 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
   }, []);
 
   useEffect(() => {
-    setCollapsedGroups([]);
-    setExpandedTreeNodes([]);
     setInlineAddOpen({});
   }, [groupBy, primarySort, secondarySort, projectFilter, statusFilter, priorityFilter, typeFilter, ownerFilter, dateFilter, tagFilter, workCategoryFilter, productPhaseFilter, query]);
 
@@ -3290,10 +3289,6 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     if (collapsing) clearInlineAddForNode(groupKey);
   };
 
-  const setTreeLevelOpen = (level: TreeExpandLevel, action: "expand" | "collapse") => {
-    setExpandedTreeNodes((current) => applyTreeLevel(parentPool, current, level, action));
-  };
-
   const focusInlineAdd = (parentIdValue: string, groupKey: string, kind: WorkItemKind, depth: number) => {
     if (isTreeNodeCollapsed(groupKey, kind, depth)) {
       setExpandedTreeNodes((current) => current.includes(groupKey) ? current : [...current, groupKey]);
@@ -3496,24 +3491,17 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     section?: { id: string; projectId: string | null },
     compare: (left: any, right: any) => number = compareVisibleSiblings,
   ) => {
-    // Roots stay scoped to the visible list (My Work / filters). Children resolve
-    // from the full hierarchy pool so expand twisties work like Asana project
-    // lists — and like the My Tasks request — even when subtasks are not
-    // themselves in the filtered view. Status filter still applies to nested
-    // children so completed work stays hidden unless the filter asks for it.
-    const childPool = parentPool;
-    const visibleItemIds = new Set(items.map((item) => String(item.id)));
+    // Use one visible forest for roots and children. If a primary parent was
+    // filtered out, both must agree on the next visible ancestor.
     const visibleChildrenOf = (parentIdValue: string) =>
-        sortHierarchySiblings(
-        hierarchyChildren(childPool, parentIdValue).filter((child) =>
-          visibleItemIds.has(String(child.id)) && matchesStatusFilter(child, statusFilter, showCompleted, requestedHistory),
-        ),
+      sortHierarchySiblings(
+        hierarchyChildren(items, parentIdValue),
         compare,
       );
     const walk = (item: any, depth: number, ancestors: Set<string>, siblings: any[]) => {
       if (ancestors.has(item.id)) return null;
       const children = visibleChildrenOf(item.id);
-      const groupKey = `node:${item.id}`;
+      const groupKey = treeNodeKey(item.id);
       const kind = workItemKind(item);
       const collapsed = isTreeNodeCollapsed(groupKey, kind, depth);
       const canAddChild = allowedChildKinds(kind).length > 0;
@@ -3637,6 +3625,29 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     return blocks;
   }, [myWorkSections]);
   const blockKey = (group: string) => JSON.stringify([workspaceId, savedView?.id, savedView?.groupBy || effectiveGroupBy, group]);
+  const visibleTreeSections = effectiveGroupBy === "hierarchy"
+    ? [{ items: filtered, groupKeys: [] }]
+    : isMyWork && effectiveGroupBy === "project"
+      ? myWorkSections.map((section) => ({
+        items: section.items,
+        groupKeys: section.categoryKey ? [section.id, blockKey(section.categoryKey)] : [section.id],
+      }))
+      : Object.entries(grouped).map(([group, items]) => ({
+        items,
+        groupKeys: [isMyWork ? blockKey(group) : group],
+      }));
+  const levelSections = visibleTreeSections.filter(({ items }) =>
+    items.some((item) => workItemKind(item) === treeLevel),
+  );
+  const setTreeLevelOpen = (action: "expand" | "collapse") => {
+    setExpandedTreeNodes((current) => levelSections.reduce(
+      (next, section) => applyTreeLevel(section.items, next, treeLevel, action), current,
+    ));
+    if (action === "expand") {
+      const reveal = new Set(levelSections.flatMap(({ groupKeys }) => groupKeys));
+      setCollapsedGroups((current) => current.filter((key) => !reveal.has(key)));
+    }
+  };
   const itemCountLabel = (count: number) => tr(
     `${count} ${count === 1 ? "item" : "items"}`,
     `${count} ${count === 1 ? "ítem" : "ítems"}`,
@@ -5627,14 +5638,16 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
               </label>
               <button
                 data-testid="tree-expand-level"
-                onClick={() => setTreeLevelOpen(treeLevel, "expand")}
+                disabled={levelSections.length === 0}
+                onClick={() => setTreeLevelOpen("expand")}
                 type="button"
               >
                 {tr("Expand", "Expandir")}
               </button>
               <button
                 data-testid="tree-collapse-level"
-                onClick={() => setTreeLevelOpen(treeLevel, "collapse")}
+                disabled={levelSections.length === 0}
+                onClick={() => setTreeLevelOpen("collapse")}
                 type="button"
               >
                 {tr("Collapse", "Contraer")}
@@ -5756,6 +5769,8 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                       key={blockKey(key)}
                       label={block.label}
                       summary={itemCountLabel(block.count)}
+                      open={!collapsedGroups.includes(blockKey(key))}
+                      onToggle={() => toggleGroup(blockKey(key))}
                     >
                       {block.sections.map(renderProjectSection)}
                     </ViewGroupBlock>
@@ -5779,7 +5794,13 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                     }
                   : undefined;
                 if (isMyWork && !section) return (
-                  <ViewGroupBlock key={blockKey(group)} label={group} summary={itemCountLabel(items.length)}>
+                  <ViewGroupBlock
+                    key={blockKey(group)}
+                    label={group}
+                    summary={itemCountLabel(items.length)}
+                    open={!collapsedGroups.includes(blockKey(group))}
+                    onToggle={() => toggleGroup(blockKey(group))}
+                  >
                     {renderForest(items)}
                   </ViewGroupBlock>
                 );

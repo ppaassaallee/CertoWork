@@ -254,6 +254,8 @@ export function applyTreeLevel(
   action: "expand" | "collapse",
 ): string[] {
   const next = new Set(current);
+  const parents = action === "expand" && level === "feature" ? presentItemIds(items) : null;
+  const byId = parents ? new Map(items.map((item) => [normalizeItemId(item?.id), item])) : null;
   for (const item of items) {
     if (hierarchyKind(item) !== level) continue;
     const id = normalizeItemId(item?.id);
@@ -264,11 +266,12 @@ export function applyTreeLevel(
       continue;
     }
     next.add(key);
-    if (level !== "feature") continue;
-    for (const ancestor of hierarchyChain(item, items)) {
-      if (ancestor === item) continue;
-      const ancestorId = normalizeItemId(ancestor?.id);
-      if (ancestorId) next.add(treeNodeKey(ancestorId));
+    if (!parents || !byId) continue;
+    const visited = new Set([id]);
+    for (let parent = visibleParentId(item, parents); parent && !visited.has(parent);
+      parent = visibleParentId(byId.get(parent), parents)) {
+      next.add(treeNodeKey(parent));
+      visited.add(parent);
     }
   }
   return [...next];

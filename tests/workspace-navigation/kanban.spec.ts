@@ -37,6 +37,30 @@ test("My Work offers the same compact board in Spanish without indenting standal
   await expect(page.getByTestId("kanban-board")).toHaveCount(0);
 });
 
+test("My Work hierarchy controls expand Features through a collapsed project and Epic", async ({ page }) => {
+  await page.goto(`${fixture}?my-work`);
+  const select = page.getByTestId("tree-level-select");
+  const expand = page.getByTestId("tree-expand-level");
+  const collapse = page.getByTestId("tree-collapse-level");
+  const project = page.getByTestId("my-work-project-section").filter({ hasText: "Sample project" });
+  const projectToggle = project.getByRole("button", { name: /^Sample project/ });
+  const feature = page.getByText("Customer onboarding", { exact: true });
+  const pbi = page.getByText("Invite a customer", { exact: true });
+  await select.selectOption("epic");
+  await collapse.click();
+  await expect(feature).toHaveCount(0);
+  await projectToggle.click();
+  await expect(projectToggle).toHaveAttribute("aria-expanded", "false");
+  await select.selectOption("feature");
+  await expand.click();
+  await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(feature).toBeVisible();
+  await expect(pbi).toBeVisible();
+  await collapse.click();
+  await expect(feature).toBeVisible();
+  await expect(pbi).toHaveCount(0);
+});
+
 test("My Work keeps the project and its Epic visible when grouped by project type in Spanish", async ({ page }) => {
   await page.route(/\/src\/lib\/views\/storage\.ts(?:\?|$)/, (route) =>
     route.fulfill({ contentType: "application/javascript", body: `
@@ -62,9 +86,11 @@ test("My Work keeps the project and its Epic visible when grouped by project typ
   await expect(groupToggle).toHaveAttribute("aria-expanded", "false");
   await expect(project).toHaveCount(0);
   await expect(page.getByTestId("my-work-project-section").filter({ hasText: "Operations project" })).toContainText("Review operations");
-  await groupToggle.press("Space");
+  await page.getByTestId("tree-level-select").selectOption("feature");
+  await page.getByTestId("tree-expand-level").click();
   await expect(groupToggle).toHaveAttribute("aria-expanded", "true");
   await expect(project).toContainText("New customer portal");
+  await expect(project).toContainText("Invite a customer");
   await expect(page.getByRole("heading", { name: "Sin proyecto" })).toHaveCount(0);
 });
 
