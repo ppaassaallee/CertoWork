@@ -1,0 +1,25 @@
+.wf-page { padding: clamp(14px, 2vw, 28px); min-width: 0; }
+.wf-header, .wf-section-head, .wf-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.wf-header { margin-bottom: 22px; flex-wrap: wrap; }
+.wf-header h1, .wf-section-head h2 { margin: 0; }
+.wf-header p, .wf-card p { color: var(--cw-muted, #5c6573); margin: 6px 0 12px; }
+.wf-grid { display: grid; grid-template-columns: minmax(270px, .85fr) minmax(0, 1.45fr); gap: 16px; align-items: start; }
+.wf-card { background: var(--cw-surface, #fff); border: 1px solid var(--cw-border, #e1e5eb); border-radius: 14px; padding: 16px; min-width: 0; }
+.wf-section-head h2 { font-size: 1.05rem; }
+.wf-section-head > span { color: var(--cw-muted, #5c6573); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wf-list { list-style: none; margin: 8px 0; padding: 0; }
+.wf-row { border-top: 1px solid var(--cw-border, #e1e5eb); padding: 9px 0; }
+.wf-details { flex: 1; min-width: 0; }
+.wf-title { background: none; border: 0; color: inherit; font: inherit; font-weight: 650; padding: 4px 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.wf-title:hover { text-decoration: underline; }
+.wf-details small { color: var(--cw-muted, #5c6573); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+.wf-type, .wf-done { background: var(--cw-surface-muted, #edf3f6); border-radius: 6px; color: var(--cw-text, #263441); padding: 2px 6px; }
+.wf-done { font-size: .75rem; white-space: nowrap; }
+.wf-filters, .wf-segments, .wf-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.wf-filters { margin: 12px 0; }
+.wf-filters input { flex: 1; min-width: min(100%, 200px); color: inherit; background: transparent; border: 1px solid var(--cw-border, #e1e5eb); padding: 7px 9px; border-radius: 7px; }
+.wf-segments button { background: none; color: inherit; border: 1px solid transparent; border-radius: 7px; padding: 7px 9px; cursor: pointer; }
+.wf-segments button[aria-pressed="true"] { background: var(--cw-surface-muted, #edf3f6); border-color: var(--cw-border, #dbe3e9); font-weight: 650; }
+.wf-links { margin-top: 12px; gap: 14px; }
+.wf-page :is(button, input, a):focus-visible { outline: 2px solid var(--cw-primary, #2642bf); outline-offset: 2px; }
+@media (max-width: 880px) { .wf-grid { grid-template-columns: minmax(0, 1fr); } }

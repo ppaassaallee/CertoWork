@@ -7,7 +7,7 @@ export type MoreSection =
   | "warroom"
   | "knowledge"
   | "workspace";
-export type MyWorkSection = "assigned" | "inbox" | "waiting" | "today" | "this_week" | "week" | "captured" | "reviews";
+export type MyWorkSection = "assigned" | "inbox" | "waiting" | "today" | "this_week" | "week" | "captured" | "reviews" | "focus";
 export type AgentsSection =
   | "home"
   | "automations"
@@ -20,6 +20,19 @@ export type FeedbackSection = "submit" | "queue";
 export type RequestsSection = "inbox" | "mine" | "waiting" | "resolved" | "new" | "reports";
 
 export type RunTab = "today" | "queue" | "projects" | "team" | "week" | "intake" | "close" | "life";
+const RUN_TABS: RunTab[] = ["today", "queue", "projects", "team", "week", "intake", "close", "life"];
+export const WORK_FOCUS_PATH = "/my-work/focus";
+export function runHistoryTab(search: string): RunTab | null {
+  const tab = new URLSearchParams(search).get("history") as RunTab;
+  return RUN_TABS.includes(tab) ? tab : null;
+}
+export function workFocusHistoryPath(tab: RunTab) {
+  return `${WORK_FOCUS_PATH}?history=${tab}`;
+}
+export function runHistoryQueue(search: string): "decide" | "owed" | undefined {
+  const mode = new URLSearchParams(search).get("queue");
+  return mode === "decide" || mode === "owed" ? mode : undefined;
+}
 
 export type DelivereeLens =
   | { kind: "home" }
@@ -176,6 +189,7 @@ export function resolveDelivereeLens(pathname: string): DelivereeLens {
   if (path === "/my-work" || path === "/my-work/assigned") {
     return { kind: "my-work", section: "assigned" };
   }
+  if (path === WORK_FOCUS_PATH) return { kind: "my-work", section: "focus" };
   if (path === "/my-work/inbox") {
     return { kind: "my-work", section: "inbox" };
   }
@@ -256,8 +270,7 @@ export function resolveDelivereeLens(pathname: string): DelivereeLens {
 
   if (path === "/run" || path.startsWith("/run/")) {
     const tab = path.slice("/run/".length) as RunTab;
-    const allowed: RunTab[] = ["today", "queue", "projects", "team", "week", "intake", "close", "life"];
-    return { kind: "certo-run", tab: allowed.includes(tab) ? tab : "today" };
+    return { kind: "certo-run", tab: RUN_TABS.includes(tab) ? tab : "today" };
   }
 
   if (
@@ -294,6 +307,7 @@ export function lensToPath(lens: DelivereeLens) {
   if (lens.kind === "inbox") return "/inbox";
   if (lens.kind === "certo-run") return lens.tab === "today" ? "/run" : `/run/${lens.tab}`;
   if (lens.kind === "my-work") {
+    if (lens.section === "focus") return WORK_FOCUS_PATH;
     if (lens.section === "inbox") return "/my-work/inbox";
     if (lens.section === "waiting") return "/my-work/waiting";
     if (lens.section === "today") return "/my-work/today";

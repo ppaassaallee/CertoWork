@@ -1,7 +1,7 @@
 import type { ComponentType, MouseEventHandler, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
-  BookOpen, CalendarDays, CheckCircle2, Folder, Gauge, Home, Inbox,
+  BookOpen, CalendarDays, CheckCircle2, Folder, Home, Inbox,
   LayoutGrid, Network, Receipt, Settings, ShieldCheck, Sparkles,
 } from "../../components/ui/Icon";
 import { localize } from "../../lib/localize";
@@ -14,7 +14,7 @@ import {
 const ICONS: Record<WorkspaceDestination, ComponentType<{ size: "sm"; "aria-hidden": true }>> = {
   home: Home, "my-work": CheckCircle2, projects: Folder, "team-work": CalendarDays,
   notes: BookOpen, requests: Inbox, approvals: ShieldCheck, rutinas: Sparkles,
-  "certo-run": Gauge, relationships: Network, costs: LayoutGrid, invoices: Receipt,
+  relationships: Network, costs: LayoutGrid, invoices: Receipt,
   settings: Settings, tables: LayoutGrid, inbox: Inbox,
 };
 
@@ -54,11 +54,10 @@ export function WorkspaceNavLink({
 }
 
 export function WorkspaceNavigation({
-  active, onNavigate, runAllowed, badges,
+  active, onNavigate, badges,
 }: {
   active: WorkspaceDestination | null;
   onNavigate: MouseEventHandler<HTMLAnchorElement>;
-  runAllowed: boolean;
   badges: Partial<Record<WorkspaceDestination, ReactNode>>;
 }) {
   const locale = useLocale();
@@ -77,10 +76,6 @@ export function WorkspaceNavigation({
         <div aria-hidden="true" className="do-nav-group-title">{coordination}</div>
         {COORDINATION_DESTINATIONS.map(link)}
       </div>
-      {runAllowed && <div className="do-nav-group is-personal">
-        <div aria-hidden="true" className="do-nav-group-title">{localize(locale, "Personal", "Personal")}</div>
-        {link("certo-run")}
-      </div>}
     </nav>
   );
 }

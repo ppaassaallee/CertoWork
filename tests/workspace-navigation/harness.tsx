@@ -12,6 +12,8 @@ import { MobileChromeProvider } from "../../src/mobile/MobileChromeContext";
 import { resolveDelivereeLens } from "../../src/lib/delivereeRoutes";
 import { activeWorkspaceDestination, usesPhoneHomeLayout } from "../../src/lib/workspaceNavigation";
 import { setLocale } from "../../src/lib/i18n";
+import { WorkFocusView } from "../../src/features/work-focus/WorkFocus";
+import { nextFocusIds } from "../../src/features/work-focus/model";
 import "../../src/index.css";
 import "../../src/mobile/ui/mobile-ui.css";
 import "../../src/mobile/phone-shell.css";
@@ -23,6 +25,14 @@ const tickets = [
   { id: "c", key: "RQ-3", title: "Resolve duplicate import", requesterName: "Claire C.", ticketStatus: "resolved" },
 ];
 const none = () => undefined;
+const focusItems = [
+  { id: "epic", title: "Platform launch", workItemType: "epic", workspaceId: "w", projectId: "platform" },
+  { id: "feature", title: "Onboarding flow", workItemType: "feature", parentId: "epic", workspaceId: "w" },
+  { id: "pbi", title: "Account setup", workItemType: "pbi", parentId: "feature", workspaceId: "w" },
+  { id: "subtask", title: "Write help copy", workItemType: "subtask", parentId: "pbi", workspaceId: "w" },
+  ...Array.from({ length: 30 }, (_, i) => ({ id: `other-${i}`, title: `Work item ${i}`, workspaceId: "w", workItemType: "task" })),
+  { id: "foreign", title: "Private other tenant", workspaceId: "unrelated" },
+];
 
 function Fixture() {
   const { pathname, search } = useLocation();
@@ -32,6 +42,7 @@ function Fixture() {
   const [selected, setSelected] = useState<string | null>(new URLSearchParams(search).get("ticket"));
   const [sent, setSent] = useState("");
   const [view, setView] = useState("active");
+  const [focusIds, setFocusIds] = useState<string[]>([]);
   const phone = matchMedia("(max-width: 760px)").matches;
   const usePhone = phone && usesPhoneHomeLayout(pathname, search);
   const allowRun = new URLSearchParams(location.search).get("role") === "run-fixture";
@@ -42,7 +53,7 @@ function Fixture() {
         <div className="do-panel-col">
           <div className="do-brand-row"><strong>Northwind Studio</strong></div>
           <div className="do-sidebar-scroll">
-            <WorkspaceNavigation active={active} badges={{ requests: <em className="do-nav-badge">2</em> }} onNavigate={() => setNavOpen(false)} runAllowed={allowRun} />
+            <WorkspaceNavigation active={active} badges={{ requests: <em className="do-nav-badge">2</em> }} onNavigate={() => setNavOpen(false)} />
           </div>
         </div>
       </aside>
@@ -68,7 +79,20 @@ function Fixture() {
             {phone && <button type="button" onClick={() => setNavOpen(true)}>Open navigation</button>}
             <span>Northwind Studio · {active || "Workspace"}</span>
           </header>
-          {lens.kind === "requests" ? (
+          {lens.kind === "my-work" && lens.section === "focus" && allowRun ? (
+            <div className="do-my-work-shell">
+              <div className="do-work-focus-content">
+                <WorkFocusView workspaceId="w" items={focusItems} mine={focusItems.slice(2, 3)}
+                  projects={[{ id: "platform", title: "Release" }]} onOpenItem={setSent}
+                  focus={{ ids: focusIds, loading: false, failed: false, save: async (id, add) => {
+                    const next = nextFocusIds(focusIds, id, add);
+                    if (next === null) return false;
+                    setFocusIds(next);
+                    return true;
+                  } }} />
+              </div>
+            </div>
+          ) : lens.kind === "requests" ? (
             <RequestsCenter
               onChangeSection={(section) => navigate(section === "inbox" ? "/requests" : `/requests/${section}`)}
               onCreateRelatedWork={none}

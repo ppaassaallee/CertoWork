@@ -14062,6 +14062,12 @@ a {
   min-height: 0;
   overflow: hidden;
 }
+.do-my-work-shell > .do-work-focus-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
 .do-my-work-shell .cw-views-surface {
   flex: 1 1 auto;
   height: auto;

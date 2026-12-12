@@ -6,7 +6,8 @@ test("RUN-1 fonts are self hosted and Run layout is scoped", () => {
   const css = readFileSync("src/features/certo-run/certo-run.css", "utf8");
   for (const family of ["atkinson-hyperlegible", "familjen-grotesk", "jetbrains-mono"]) assert.ok(css.includes(`@fontsource/${family}`));
   assert.doesNotMatch(css, /fonts.googleapis.com/);
-  assert.match(css, /do-shell:has\(> \.do-main.is-run-module\)/);
+  assert.match(css, /\.do-work-focus-history > \.cr-desk/);
+  assert.doesNotMatch(css, /do-shell:has\(> \.do-main.is-run-module\)/);
   assert.match(css, /prefers-reduced-motion/);
 });
 test("RUN-1 visual comparisons cannot update the supplied baseline", () => {

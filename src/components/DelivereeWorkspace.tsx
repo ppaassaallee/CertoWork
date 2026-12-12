@@ -52,7 +52,6 @@ import {
   WandSparkles,
   X,
   LayoutGrid,
-  Gauge,
 } from "./ui/Icon";
 import { updateProfile } from "firebase/auth";
 import {
@@ -98,7 +97,7 @@ import { useInboxRows } from "../features/inbox/useInboxRows";
 import { useAuth } from "../lib/AuthContext";
 import { TextSizeControl } from "./TextSizeControl";
 import type { JudgmentAssessment } from "../lib/judgment";
-import { actionLabel } from "../lib/delivereeRoutes";
+import { actionLabel, WORK_FOCUS_PATH, runHistoryQueue, runHistoryTab, workFocusHistoryPath } from "../lib/delivereeRoutes";
 import { resolveFirestoreListenPacks, singleFirestoreListenPack, type FirestoreListenPacks } from "../lib/firestoreListenDiet";
 import { reconcileSubscriptionPacks, stopSubscriptionPacks } from "../lib/subscriptionPacks";
 import { isPureAiWorkspace } from "../lib/portfolioMasterImport";
@@ -297,7 +296,6 @@ import {
   useTasksGroupedByProject,
   useProject,
   useProjectsWhen,
-  useRunItems,
   useSidebarProjects,
   useTask,
   useTasksWhen,
@@ -338,6 +336,9 @@ import { canUseCertoRun } from "../run/access";
 const CertoRunDeskLazy = lazy(() =>
   import("../features/certo-run/CertoRunDesk").then((mod) => ({ default: mod.CertoRunDesk })),
 );
+const WorkFocusLazy = lazy(() =>
+  import("../features/work-focus/WorkFocus").then((mod) => ({ default: mod.WorkFocus })),
+);
 const BillingScreenLazy = lazy(() =>
   import("../features/billing").then((m) => ({ default: m.BillingScreen })),
 );
@@ -346,7 +347,6 @@ const RelationshipMapLazy = lazy(() =>
     default: m.RelationshipMap,
   })),
 );
-import { lastRunWorld, openRunWorldCount } from "../run/nav";
 import { TablePage } from "../features/tables/TablePage";
 import { CreateTableWizard } from "../features/tables/CreateTableWizard";
 import { SystemTemplateGallery } from "../features/tables/SystemTemplateGallery";
@@ -552,8 +552,7 @@ export type CenterView =
   | "requests"
   | "relationships"
   | "timesheets"
-  | "tables-dashboard"
-  | "run";
+  | "tables-dashboard";
 
 export function DelivereeWorkspace() {
   const locale = useLocale();
@@ -651,8 +650,18 @@ export function DelivereeWorkspace() {
   );
   const tasks = useTasksWhen(shellNeedsTaskArray) as any[];
   const runAllowed = canUseCertoRun(user);
-  const runRows = useRunItems(runAllowed ? workspace?.id || "" : "");
-  const runOpenCount = openRunWorldCount(runRows, lastRunWorld());
+  const focusRoute = lens.kind === "my-work" && lens.section === "focus";
+  const itemRouteUsesDailyPlan = dailyPlanEnabled && !(runAllowed && lens.kind === "my-work" && (lens.section === "waiting" || lens.section === "week"));
+  const historyTab = focusRoute ? runHistoryTab(location.search) : null;
+  const legacyRunTab = lens.kind === "certo-run" ? lens.tab : null;
+  useEffect(() => {
+    if (!user?.uid) return;
+    if (legacyRunTab) {
+      navigate(runAllowed ? (legacyRunTab === "today" ? WORK_FOCUS_PATH : workFocusHistoryPath(legacyRunTab)) : "/my-work", { replace: true });
+    } else if (focusRoute && !runAllowed) {
+      navigate("/my-work", { replace: true });
+    }
+  }, [focusRoute, legacyRunTab, navigate, runAllowed, user?.uid]);
   const setTasks = useCallback(
     (update: any[] | ((prev: any[]) => any[])) => {
       applyStoreUpdate(tasksStore, update as any);
@@ -910,7 +919,7 @@ export function DelivereeWorkspace() {
       ? lens.tab === "strategy"
           ? "strategy"
           : "project"
-      : lens.kind === "my-work"
+      : lens.kind === "my-work" || lens.kind === "certo-run"
         ? "items"
         : lens.kind === "feedback"
         ? "requests"
@@ -926,8 +935,6 @@ export function DelivereeWorkspace() {
               ? "routines"
             : lens.kind === "invoices"
               ? "invoices"
-            : lens.kind === "certo-run"
-              ? "run"
             : "conversation";
   const goCenterView = (next: CenterView) => {
     const projectId =
@@ -7436,10 +7443,8 @@ export function DelivereeWorkspace() {
                 </em>
               ) : undefined,
               requests: openRequestCount > 0 ? <em className="do-nav-badge">{openRequestCount}</em> : undefined,
-              "certo-run": runOpenCount > 0 ? <em className="do-nav-badge" data-testid="nav-certo-run-count">{runOpenCount}</em> : undefined,
             }}
             onNavigate={() => setSidebarOpen(false)}
-            runAllowed={runAllowed}
           />
           <div className="do-sidebar-context">
           <div className="do-sidebar-section">
@@ -7847,16 +7852,6 @@ export function DelivereeWorkspace() {
           {workspaceOpen && (
             <div className="do-account-menu" data-testid="workspace-switcher-menu" role="menu">
               <span className="do-account-menu-label">{tr("Workspaces", "Espacios de trabajo")}</span>
-              {runAllowed && <button
-                data-testid="menu-certo-run"
-                onClick={() => {
-                  setWorkspaceOpen(false);
-                  navigate("/run");
-                }}
-                type="button"
-              >
-                <Gauge size={14} /> {t("navCertoRun")}
-              </button>}
               {workspaces.map((item) => (
                 <button
                   className={item.id === workspace?.id ? "is-current" : ""}
@@ -7897,7 +7892,7 @@ export function DelivereeWorkspace() {
         </div>
       </aside>
 
-      <main className={`do-main${centerView === "run" ? " is-run-module" : ""}`}>
+      <main className="do-main">
         <header className="do-header">
           <button
             aria-controls="workspace-sidebar"
@@ -7928,6 +7923,8 @@ export function DelivereeWorkspace() {
                       },
                       ...(lens.section === "inbox"
                         ? [{ label: tr("Inbox", "Bandeja") }]
+                        : lens.section === "focus"
+                          ? [{ label: tr("Focus", "Enfoque") }]
                         : lens.section === "waiting"
                           ? [{ label: tr("Waiting", "En espera") }]
                           : lens.section === "today"
@@ -7987,7 +7984,6 @@ export function DelivereeWorkspace() {
                   { label: tr("Team Work", "Trabajo en equipo"), onClick: () => navigate("/team-work") },
                   { label: lens.kind === "workload" || lens.section === "planning" ? tr("Team planning", "Planificación del equipo") : lens.section === "reporting" ? tr("Team reporting", "Reportes del equipo") : tr("My time", "Mi tiempo") },
                 ] : []),
-                ...(lens.kind === "certo-run" && runAllowed ? [{ label: t("navCertoRun") }] : []),
                 ...(lens.kind === "tables" || lens.kind === "tables-dashboard" ? [{ label: activeTable?.name || tr("Tables", "Tablas") }] : []),
                 ...(lens.kind === "feedback"
                   ? [
@@ -8700,15 +8696,17 @@ export function DelivereeWorkspace() {
             pending={reviewItems}
           />
         ) : centerView === "items" ? (
-          <div className={`do-my-work-shell ${lens.kind === "my-work" && lens.section === "today" ? "is-today" : ""} ${dailyPlanEnabled ? "is-daily-plan" : ""}`} data-testid="my-work-shell">
-            {lens.kind === "my-work" && !dailyPlanEnabled ? (
+          <div className={`do-my-work-shell ${lens.kind === "my-work" && lens.section === "today" ? "is-today" : ""} ${itemRouteUsesDailyPlan && !focusRoute ? "is-daily-plan" : ""}`} data-testid="my-work-shell">
+            {lens.kind === "my-work" && !dailyPlanEnabled && !runAllowed ? (
               <DailyPlanOptIn compact={Boolean(mobileCore)} />
             ) : null}
-            {lens.kind === "my-work" && !dailyPlanEnabled && (
+            {lens.kind === "my-work" && (!itemRouteUsesDailyPlan || runAllowed) && (
               <div className="do-my-work-navigation">
                 <WorkspaceViewNav
                   active={lens.section}
                   items={[
+                    ...(runAllowed ? [{ id: "focus", label: tr("Focus", "Enfoque"), to: WORK_FOCUS_PATH, testId: "my-work-focus-tab" }] : []),
+                    ...(itemRouteUsesDailyPlan ? [{ id: "assigned", label: tr("My items", "Mis ítems"), to: "/my-work" }] : [
                     { id: "today", label: t("myWorkToday"), to: "/my-work/today", testId: "my-work-today-tab" },
                     { id: "assigned", label: tr("My items", "Mis ítems"), to: "/my-work" },
                     { id: "inbox", label: t("myWorkInbox"), to: "/my-work/inbox" },
@@ -8717,17 +8715,18 @@ export function DelivereeWorkspace() {
                     { id: "week", label: tr("Events", "Eventos"), to: "/my-work/week", testId: "my-work-week-tab" },
                     { id: "captured", label: tr("Captured", "Capturas"), to: "/my-work/captured", testId: "my-work-captured-tab" },
                     { id: "reviews", label: tr("Reviews", "Revisiones"), to: "/my-work/reviews", testId: "my-work-reviews-tab" },
+                    ]),
                   ]}
                   label={tr("My Work views", "Vistas de Mi trabajo")}
                 />
-                {isOverviewEnabled() && (
+                {!focusRoute && !dailyPlanEnabled && isOverviewEnabled() && (
                   <button aria-pressed={showMyWorkOverview} className="cw-btn cw-btn-ghost cw-btn-sm" onClick={() => setShowMyWorkOverview((visible) => !visible)} type="button">
                     {tr("Overview", "Resumen")}
                   </button>
                 )}
               </div>
             )}
-            {lens.kind === "my-work" && isOverviewEnabled() && showMyWorkOverview && user?.uid ? (
+            {lens.kind === "my-work" && !focusRoute && isOverviewEnabled() && showMyWorkOverview && user?.uid ? (
               <MyWorkOverview
                 actor={personalActor}
                 members={workspaceMembers}
@@ -8777,7 +8776,33 @@ export function DelivereeWorkspace() {
                 />
               </>
             )}
-            {lens.kind === "my-work" && lens.section === "week" && !dailyPlanEnabled ? (
+            {focusRoute || lens.kind === "certo-run" ? (
+              runAllowed && focusRoute && workspace && user ? (
+                <div className="do-work-focus-content"><Suspense fallback={<div className="do-panel-empty">{tr("Loading Focus…", "Cargando Enfoque…")}</div>}>
+                  {historyTab ? (
+                    <div className="do-work-focus-history">
+                      <button type="button" className="cw-btn cw-btn-ghost cw-btn-sm" onClick={() => navigate(WORK_FOCUS_PATH)}>
+                        {tr("← Back to Focus", "← Volver a Enfoque")}
+                      </button>
+                      <CertoRunDeskLazy
+                        embedded
+                        initialQueueMode={runHistoryQueue(location.search)}
+                        onBack={() => navigate(WORK_FOCUS_PATH)}
+                        onTab={(next) => navigate(workFocusHistoryPath(next))}
+                        tab={historyTab}
+                        user={{ uid: user.uid, displayName: user.displayName, email: user.email, emailVerified: user.emailVerified }}
+                        workspaceId={workspace.id}
+                        workspaceName={workspace.name}
+                      />
+                    </div>
+                  ) : (
+                    <WorkFocusLazy key={`${user.uid}:${workspace.id}`}
+                      uid={user.uid} workspaceId={workspace.id} items={tasks} projects={projects}
+                      mine={myWorkTasks as Array<Record<string, unknown> & { id: string }>} onOpenItem={openWorkOrRecord} />
+                  )}
+                </Suspense></div>
+              ) : null
+            ) : lens.kind === "my-work" && lens.section === "week" && !itemRouteUsesDailyPlan ? (
               <WeekGrid
                 onPrepareEvent={(event) => {
                   void openOdysseusPanel({
@@ -8790,7 +8815,7 @@ export function DelivereeWorkspace() {
                 tasks={tasks}
               />
             ) : lens.kind === "my-work" &&
-              (lens.section === "reviews" || lens.section === "captured") ? null : dailyPlanEnabled ? (
+              (lens.section === "reviews" || lens.section === "captured") ? null : itemRouteUsesDailyPlan ? (
             <DailyPlanOverlay
               items={myWorkTasks as Array<{ id: string } & Record<string, unknown>>}
               listRenderer={({ renderRowExtra }) => (
@@ -9638,18 +9663,6 @@ export function DelivereeWorkspace() {
               tables={visibleTables}
             />
           )
-        ) : centerView === "run" && !runAllowed ? (
-          <div className="do-panel-empty" data-testid="run-access-denied"><h2>{tr("Module unavailable", "Módulo no disponible")}</h2><p>{tr("This module requires the owner's personal authorization.", "Este módulo requiere autorización personal del propietario.")}</p><button type="button" onClick={() => navigate("/home")}>{tr("Back to Home", "Volver a Inicio")}</button></div>
-        ) : centerView === "run" && workspace && user && runAllowed ? (
-          <Suspense fallback={<div className="do-panel-empty">Opening Certo Run…</div>}>
-            <CertoRunDeskLazy
-              onBack={() => navigate("/home")}
-              onTab={(next) => navigate(next === "today" ? "/run" : `/run/${next}`)}
-              tab={lens.kind === "certo-run" ? lens.tab : "today"}
-              user={{ uid: user.uid, displayName: user.displayName, email: user.email, emailVerified: user.emailVerified }}
-              workspaceId={workspace.id}
-            />
-          </Suspense>
         ) : centerView === "tables" && !tablesEnabled ? (
           <div className="do-panel-empty" data-testid="tables-flag-off">
             <WorkspacePageHeader
@@ -9709,17 +9722,6 @@ export function DelivereeWorkspace() {
           <BookOpen size={16} />
           {t("navNotes")}
         </button>
-        {runAllowed && <button
-          aria-current={activeDestination === "certo-run" ? "page" : undefined}
-          className={location.pathname.startsWith("/run") ? "is-active" : ""}
-          data-testid="dock-certo-run"
-          onClick={() => navigate("/run")}
-          type="button"
-        >
-          <Gauge size={16} />
-          {t("navCertoRun")}
-          {runOpenCount > 0 && <em data-testid="dock-certo-run-count">{runOpenCount}</em>}
-        </button>}
       </nav>
 
       {showPhoneOverlay ? (

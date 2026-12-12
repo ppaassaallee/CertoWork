@@ -9,13 +9,14 @@ import { lastRunWorld, openRunWorldCount, readRunReturn, rememberRunReturn } fro
 import { runDocumentPath } from "../worker/runAssets.js";
 import { WORKSPACE_DESTINATIONS } from "../src/lib/workspaceNavigation";
 
-test("Run is a Certo module in the sidebar and opens the desk", () => {
+test("Run is no longer a sidebar module; the private desk opens inside My Work", () => {
   assert.equal(resolveFeatureFlag("commandRun", { environment: "test" }), false);
   const desk = readFileSync("src/components/DelivereeWorkspace.tsx", "utf8");
-  assert.equal(WORKSPACE_DESTINATIONS["certo-run"].path, "/run");
-  assert.match(desk, /<WorkspaceNavigation[\s\S]*?runAllowed=\{runAllowed\}/);
-  assert.match(desk, /data-testid="nav-certo-run-count"/);
-  assert.match(desk, /navigate\("\/run"\)/);
+  assert.equal("certo-run" in WORKSPACE_DESTINATIONS, false);
+  assert.match(desk, /my-work-focus-tab/);
+  assert.doesNotMatch(desk, /nav-certo-run-count|dock-certo-run|menu-certo-run/);
+  assert.match(desk, /workFocusHistoryPath\(legacyRunTab\)/);
+  assert.match(desk, /<CertoRunDeskLazy\s+embedded/);
   assert.match(desk, /CertoRunDeskLazy/);
   assert.equal(desk.includes("window.location.assign(\"/run\")"), false);
   assert.equal(desk.includes("isProductFlagEnabled(\"commandRun\")"), false);
