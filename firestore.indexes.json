@@ -1,6 +1,46 @@
 {
   "indexes": [
     {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "parentId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "tagIds", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "categoryIds", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "tags", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "labels", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
       "collectionGroup": "time_submissions",
       "queryScope": "COLLECTION",
       "fields": [
@@ -848,6 +888,7 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "mcp_idempotency", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "time_submissions", "fieldPath": "rows", "indexes": [] },
     { "collectionGroup": "weekly_snapshot_parts", "fieldPath": "rows", "indexes": [] }
   ]

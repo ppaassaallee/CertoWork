@@ -30,7 +30,7 @@ export function createCertoBridge({env=process.env,fetchImpl=fetch}={}) {
     try {secret=token();}
     catch {stopped=true;return reply(rpcError(request.id,-32001,"CERTO_MCP_TOKEN is missing from this registered process. Supply the existing secret through the approved runtime environment; never paste it into chat or arguments.",{code:"missing_credential"}));}
     try {
-      const headers={authorization:`Bearer ${secret}`,"content-type":"application/json",accept:"application/json, text/event-stream"};
+      const headers={authorization:`Bearer ${secret}`,"content-type":"application/json",accept:"application/json, text/event-stream","user-agent":"CertoWork-MCP-stdio/1.0"};
       if(protocol)headers["mcp-protocol-version"]=protocol;
       if(session)headers["mcp-session-id"]=session;
       const response=await fetchImpl(CERTO_MCP_URL,{method:"POST",headers,body:JSON.stringify(request),redirect:"manual",signal:AbortSignal.timeout(30000)});
