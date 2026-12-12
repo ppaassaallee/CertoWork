@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { ProjectCommandCenter } from "../../src/components/ProjectSurfaces";
+import { ProjectLifecycleDialog } from "../../src/components/ProjectLifecycleDialog";
 import { setLocale } from "../../src/lib/localeStore";
 import "../../src/index.css";
 type Row = {
@@ -43,6 +44,8 @@ function Fixture() {
     () => JSON.parse(localStorage.getItem("fixture-projects") || "null") || initial,
   );
   const [reject, setReject] = useState(false);
+  const [reviewLifecycle, setReviewLifecycle] = useState(false);
+  const [disposition, setDisposition] = useState("");
   const update = useCallback(
     async (id: string, patch: Record<string, unknown>) => {
       if (reject) throw new Error("permission-denied");
@@ -60,6 +63,8 @@ function Fixture() {
     <MemoryRouter>
       <main style={{ overflow: "auto", height: "100dvh" }}>
         <header>
+          <button onClick={() => setReviewLifecycle(true)} type="button">Review lifecycle fixture</button>
+          <output data-testid="fixture-lifecycle-choice">{disposition}</output>
           <label>
             <input type="checkbox" checked={reject} onChange={(event) => setReject(event.target.checked)} />
             Reject fixture writes
@@ -71,6 +76,21 @@ function Fixture() {
             Move fixture to Deleted
           </button>
         </header>
+        {reviewLifecycle && <ProjectLifecycleDialog
+          busy={false}
+          destinations={[{ id: "target", name: "Destination" }]}
+          error=""
+          names={["Live project"]}
+          onApply={(choice, destination) => {
+            setDisposition([choice, destination].filter(Boolean).join(":"));
+            setReviewLifecycle(false);
+          }}
+          onCancel={() => setReviewLifecycle(false)}
+          onRefresh={noop}
+          operation="delete"
+          preview={{ version: "fixture", openCount: 2, linkedCount: 3 }}
+          stale={false}
+        />}
         <ProjectCommandCenter
           projects={projects}
           tasks={tasks}

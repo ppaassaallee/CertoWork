@@ -16,6 +16,29 @@ import {
 
 const NOW = Date.parse("2026-10-16T12:00:00.000Z");
 
+test("MCP project history is opt-in; removed destinations fail; bulk null unlinks", async () => {
+  const repo = seed();
+  await tokenFor(repo, "read-write", ["w1"], true);
+  repo.state.projects.push(
+    { id: "office", name: "Office", workspaceId: "w1", status: "active" },
+    { id: "archived", name: "Archived", workspaceId: "w1", status: "archived" },
+    { id: "deleted", name: "Deleted", workspaceId: "w1", status: "active", deletedAt: "2026-10-14" },
+  );
+  const run = (name: string, args: Record<string, unknown>) =>
+    executeTool(repo, repo.state.tokens[0], name, { workspace_id: "w1", ...args }, NOW);
+  assert.deepEqual((await run("list_projects", {})).projects.map(({ id }: { id: string }) => id), ["office"]);
+  assert.deepEqual((await run("list_projects", { include_archived: true })).projects.map(({ id }: { id: string }) => id), ["office", "archived"]);
+  assert.equal((await run("get_project", { project_id: "deleted" })).project.status, "deleted");
+  for (const project_id of ["archived", "deleted"]) {
+    await assert.rejects(run("create_item", { type: "pbi", title: "Test", project_id }), { code: "project_removed" });
+  }
+  const item = await run("create_item", { type: "pbi", title: "Live", project_id: "office" });
+  await assert.rejects(run("update_item", { item_id: item.id, project_id: "deleted" }), { code: "project_removed" });
+  const result = await run("bulk_update", { items: [{ item_id: item.id, project_id: null }] });
+  assert.equal(result.applied, true);
+  assert.equal(repo.state.items.find((row: { id: string }) => row.id === item.id).projectId, null);
+});
+
 test("leaf delete skips workspace scans and is idempotent after a lost commit response", async () => {
   const repo = seed();
   const issued = await tokenFor(repo, "read-write");

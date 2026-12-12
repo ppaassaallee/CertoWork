@@ -53,6 +53,27 @@ test("explicit Archived filters work and Default hides the archive again", async
   await page.getByTestId("projects-advanced-filters").getByRole("button", { name: "Archived", exact: true }).click();
   await expect(list.getByRole("button", { name: "Open Archived project" })).toBeVisible();
 });
+
+test("lifecycle review requires a choice and move destination; Escape doesn't apply changes", async ({ page }) => {
+  const open = page.getByRole("button", { name: "Review lifecycle fixture" });
+  await open.click();
+  const dialog = page.getByTestId("project-lifecycle-dialog");
+  await expect(dialog.getByText("2 open / 3 linked items", { exact: false })).toBeVisible();
+  const save = dialog.getByRole("button", { name: "Move to Deleted" });
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("radio", { name: /Move open work/ }).check();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Destination project" }).selectOption("target");
+  await expect(save).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("fixture-lifecycle-choice")).toBeEmpty();
+  await open.click();
+  await dialog.getByRole("radio", { name: /Move open work/ }).check();
+  await dialog.getByRole("combobox", { name: "Destination project" }).selectOption("target");
+  await save.click();
+  await expect(page.getByTestId("fixture-lifecycle-choice")).toHaveText("move_items:target");
+});
 test("saved Deleted view is explicit and Default exits trash", async ({ page }) => {
   const list = page.getByTestId("projects-asana-list");
   const deletedView = page.getByRole("button", { name: "Deleted projects", exact: true });
