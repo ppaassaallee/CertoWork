@@ -14,6 +14,7 @@ import {
 import { t } from "../../../lib/i18n";
 import { toDateKey } from "../../../shared/formatDate";
 import { projectLifecycleStatus } from "../../../lib/projectVisibility";
+import { primaryTagLabel, tagViewFilterValues, type TagLike } from "../../../lib/tagging";
 import { classificationColumns, classificationKey, type ClassifiedProject } from "../../../lib/projectClassification";
 
 export type ProjectRow = Record<string, unknown> & { id: string };
@@ -21,6 +22,7 @@ export type ProjectRow = Record<string, unknown> & { id: string };
 export type ProjectAdapterDeps = {
   actorId: string;
   workspaceId: string;
+  tagCatalog?: TagLike[];
   classificationProjects?: readonly ClassifiedProject[];
   translate?: (en: string, es: string) => string;
   tasks?: Array<Record<string, unknown> & { id?: string; projectId?: string }>;
@@ -132,6 +134,23 @@ export function buildProjectAdapter(
         { id: "archived", label: "Archived", tone: "neutral" },
         { id: "deleted", label: "Deleted", tone: "danger" },
       ],
+    },
+    {
+      id: "tags",
+      label: t("views.col.tags"),
+      type: "tags",
+      groupable: true,
+      filterable: true,
+      read: (row) => tagViewFilterValues(row, deps.tagCatalog || []),
+      groupKey: (row) => primaryTagLabel(row, deps.tagCatalog || []),
+    },
+    {
+      id: "delivery",
+      label: deps.translate?.("Delivery entity", "Entidad de entrega") || "Delivery entity",
+      type: "text",
+      groupable: true,
+      filterable: true,
+      read: (row) => readString(row, ["deliveryEntity", "bpo"]),
     },
     {
       id: "client",

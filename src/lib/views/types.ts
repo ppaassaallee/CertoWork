@@ -19,6 +19,8 @@ export type ColumnDef<Row> = {
   groupable?: boolean;
   filterable?: boolean;
   read: (row: Row) => RecordValue;
+  /** One canonical bucket per row; filtering can still read every value. */
+  groupKey?: (row: Row) => string;
   write?: (row: Row, value: RecordValue) => Promise<void>;
   options?: () => Array<{ id: string; label: string; tone: string }>;
   render?: "default" | "title" | "hierarchy";

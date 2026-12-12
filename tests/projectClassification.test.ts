@@ -18,6 +18,25 @@ const projects = [
   { id: "unclassified", title: "Unclassified project", workspaceId: "one" },
 ];
 
+test("tag grouping displays names, keeps one row per project, and filters on secondary tags", () => {
+  const rows = [
+    { id: "a", tagIds: ["tag-managed", "tag-secondary"] },
+    { id: "b", tagIds: ["r4wUnresolvedReference12345"] },
+  ];
+  const adapter = buildProjectAdapter({
+    ...deps, tagCatalog: [{ id: "tag-managed", name: "Delivery" }, { id: "tag-secondary", name: "Internal" }],
+    onUpdateProject: noop, onArchiveProject: noop, onOpenProject: noop,
+  });
+  const view = { ...adapter.defaultView("projects-list"), groupBy: "tags" };
+  const result = applyView(rows, adapter, view, ctx);
+  assert.deepEqual(result.groups.map(({ key, rows }) => [key, rows.length]), [["Delivery", 1], ["__none__", 1]]);
+  assert.equal(result.rows.length, 2);
+  for (const value of ["tag-secondary", "Internal"]) {
+    const filtered = applyView(rows, adapter, { ...view, filters: [{ columnId: "tags", op: "eq", value }] }, ctx);
+    assert.deepEqual(filtered.rows.map((row) => row.id), ["a"]);
+  }
+});
+
 test("project type and product are independent; phase and legacy guesses are not classifications", () => {
   const project = { id: "d", serviceLine: "Software", projectType: "client application", productPhase: "Build" };
   assert.equal(classificationKey(project, "project_type"), CLASSIFICATION_NONE);
