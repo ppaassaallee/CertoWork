@@ -94,6 +94,7 @@ export function WorkFocusView({ workspaceId, items, mine, projects, onOpenItem, 
     <div className="wf-page" data-testid="work-focus">
       <header className="wf-header">
         <div><h1>{tr("Focus", "Enfoque")}</h1><p>{tr("Decide what matters today without losing sight of the rest.", "Decide qué importa hoy sin perder de vista el resto.")}</p></div>
+        <Link to="/my-work/quick">{tr("Quick list", "Lista rápida")}</Link>
         <Link to="/my-work/focus?history=today">{tr("Previous Run views", "Vistas anteriores de Run")}</Link>
       </header>
       <div className="wf-grid">

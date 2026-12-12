@@ -7,7 +7,7 @@ export type MoreSection =
   | "warroom"
   | "knowledge"
   | "workspace";
-export type MyWorkSection = "assigned" | "inbox" | "waiting" | "today" | "this_week" | "week" | "captured" | "reviews" | "focus";
+export type MyWorkSection = "assigned" | "inbox" | "waiting" | "today" | "this_week" | "week" | "captured" | "reviews" | "focus" | "quick";
 export type AgentsSection =
   | "home"
   | "automations"
@@ -22,6 +22,7 @@ export type RequestsSection = "inbox" | "mine" | "waiting" | "resolved" | "new" 
 export type RunTab = "today" | "queue" | "projects" | "team" | "week" | "intake" | "close" | "life";
 const RUN_TABS: RunTab[] = ["today", "queue", "projects", "team", "week", "intake", "close", "life"];
 export const WORK_FOCUS_PATH = "/my-work/focus";
+export const QUICK_WORK_PATH = "/my-work/quick";
 export function runHistoryTab(search: string): RunTab | null {
   const tab = new URLSearchParams(search).get("history") as RunTab;
   return RUN_TABS.includes(tab) ? tab : null;
@@ -32,6 +33,11 @@ export function workFocusHistoryPath(tab: RunTab) {
 export function runHistoryQueue(search: string): "decide" | "owed" | undefined {
   const mode = new URLSearchParams(search).get("queue");
   return mode === "decide" || mode === "owed" ? mode : undefined;
+}
+export function showsWorkspaceItemDialog(lens: DelivereeLens, options: { home: boolean; focusAllowed: boolean; history: boolean; workspaceItem: boolean }) {
+  if (lens.kind === "home") return options.home;
+  if (lens.kind !== "my-work" || !options.workspaceItem) return false;
+  return lens.section === "quick" || (lens.section === "focus" && options.focusAllowed && !options.history);
 }
 
 export type DelivereeLens =
@@ -190,6 +196,7 @@ export function resolveDelivereeLens(pathname: string): DelivereeLens {
     return { kind: "my-work", section: "assigned" };
   }
   if (path === WORK_FOCUS_PATH) return { kind: "my-work", section: "focus" };
+  if (path === QUICK_WORK_PATH) return { kind: "my-work", section: "quick" };
   if (path === "/my-work/inbox") {
     return { kind: "my-work", section: "inbox" };
   }
@@ -308,6 +315,7 @@ export function lensToPath(lens: DelivereeLens) {
   if (lens.kind === "certo-run") return lens.tab === "today" ? "/run" : `/run/${lens.tab}`;
   if (lens.kind === "my-work") {
     if (lens.section === "focus") return WORK_FOCUS_PATH;
+    if (lens.section === "quick") return QUICK_WORK_PATH;
     if (lens.section === "inbox") return "/my-work/inbox";
     if (lens.section === "waiting") return "/my-work/waiting";
     if (lens.section === "today") return "/my-work/today";

@@ -97,7 +97,7 @@ import { useInboxRows } from "../features/inbox/useInboxRows";
 import { useAuth } from "../lib/AuthContext";
 import { TextSizeControl } from "./TextSizeControl";
 import type { JudgmentAssessment } from "../lib/judgment";
-import { actionLabel, WORK_FOCUS_PATH, runHistoryQueue, runHistoryTab, workFocusHistoryPath } from "../lib/delivereeRoutes";
+import { actionLabel, QUICK_WORK_PATH, WORK_FOCUS_PATH, runHistoryQueue, runHistoryTab, showsWorkspaceItemDialog, workFocusHistoryPath } from "../lib/delivereeRoutes";
 import { resolveFirestoreListenPacks, singleFirestoreListenPack, type FirestoreListenPacks } from "../lib/firestoreListenDiet";
 import { reconcileSubscriptionPacks, stopSubscriptionPacks } from "../lib/subscriptionPacks";
 import { isPureAiWorkspace } from "../lib/portfolioMasterImport";
@@ -222,7 +222,7 @@ import {
   type ConversationScopeType,
 } from "../lib/conversationScope";
 import { isPersonalWorkItem } from "../lib/personalHomeContext";
-import { filterMyWorkTasks, withCreatorAssignee, unmatchedAssigneeLabels, actorEquivalentMemberIds } from "../lib/myWorkItems";
+import { filterMyWorkTasks, isMyWorkItem, withCreatorAssignee, unmatchedAssigneeLabels, actorEquivalentMemberIds } from "../lib/myWorkItems";
 import {
   applyInvoiceToFinancePeriods,
   canTransitionInvoice,
@@ -332,12 +332,16 @@ const ProjectRouteLazy = lazy(() =>
 const TeamWorkLazy = lazy(() => import("../features/team/TeamWork"));
 import { teamPeople } from "../features/team/model";
 import { canUseCertoRun } from "../run/access";
+import { isCertoRunItem } from "../lib/certoRun/item";
 
 const CertoRunDeskLazy = lazy(() =>
   import("../features/certo-run/CertoRunDesk").then((mod) => ({ default: mod.CertoRunDesk })),
 );
 const WorkFocusLazy = lazy(() =>
   import("../features/work-focus/WorkFocus").then((mod) => ({ default: mod.WorkFocus })),
+);
+const QuickWorkLazy = lazy(() =>
+  import("../features/quick-work/QuickWork").then((mod) => ({ default: mod.QuickWork })),
 );
 const BillingScreenLazy = lazy(() =>
   import("../features/billing").then((m) => ({ default: m.BillingScreen })),
@@ -651,6 +655,7 @@ export function DelivereeWorkspace() {
   const tasks = useTasksWhen(shellNeedsTaskArray) as any[];
   const runAllowed = canUseCertoRun(user);
   const focusRoute = lens.kind === "my-work" && lens.section === "focus";
+  const quickRoute = lens.kind === "my-work" && lens.section === "quick";
   const itemRouteUsesDailyPlan = dailyPlanEnabled && !(runAllowed && lens.kind === "my-work" && (lens.section === "waiting" || lens.section === "week"));
   const historyTab = focusRoute ? runHistoryTab(location.search) : null;
   const legacyRunTab = lens.kind === "certo-run" ? lens.tab : null;
@@ -1931,6 +1936,10 @@ export function DelivereeWorkspace() {
   const personalTodayTasks = useMemo(
     () => todayTasks.filter((task) => isPersonalWorkItem(task, personalActor)),
     [personalActor, todayTasks],
+  );
+  const quickWorkTasks = useMemo(
+    () => quickRoute ? tasks.filter(item => isMyWorkItem(item, personalActor, workspaceMembers)) : [],
+    [quickRoute, tasks, personalActor, workspaceMembers],
   );
   const myWorkTasks = useMemo(() => {
     const section = lens.kind === "my-work" ? lens.section : "assigned";
@@ -7923,6 +7932,8 @@ export function DelivereeWorkspace() {
                       },
                       ...(lens.section === "inbox"
                         ? [{ label: tr("Inbox", "Bandeja") }]
+                        : lens.section === "quick"
+                          ? [{ label: tr("Quick list", "Lista rápida") }]
                         : lens.section === "focus"
                           ? [{ label: tr("Focus", "Enfoque") }]
                         : lens.section === "waiting"
@@ -8164,6 +8175,86 @@ export function DelivereeWorkspace() {
 
         <UndoToast />
         <CloseGuardDialog onOpenItem={(id) => openWorkOrRecord(id)} />
+        {selectedWorkItem && showsWorkspaceItemDialog(lens, {
+          home: centerView === "conversation" && !isFocusedConversation && isItemModalV2Enabled(),
+          focusAllowed: runAllowed, history: !!historyTab,
+          workspaceItem: !!workspace?.id && selectedWorkItem.workspaceId === workspace.id && !isCertoRunItem(selectedWorkItem),
+        }) && createPortal(
+          <ItemModal
+            item={selectedWorkItem}
+            itemKey={String(
+              selectedWorkItem.projectKey ||
+                selectedWorkItem.key ||
+                selectedWorkItem.id ||
+                "",
+            ).slice(0, 24)}
+            layout={homeItemLayout}
+            onArchive={() =>
+              void updateProjectTask(selectedWorkItem.id, {
+                status: "archived",
+                archivedAt: new Date().toISOString(),
+              })
+            }
+            onAskOdysseus={() => {
+              void openOdysseusPanel({
+                kind: "item",
+                entityId: String(selectedWorkItem.id),
+                label: entityTitle(selectedWorkItem),
+              });
+            }}
+            onChangeType={(kind) =>
+              void updateProjectTask(selectedWorkItem.id, {
+                workItemType: kind,
+                itemType: kind,
+              })
+            }
+            onClose={() => openWorkOrRecord(null)}
+            onDuplicate={() => {
+              void addProjectTask(
+                String(selectedWorkItem.projectId || ""),
+                `Copy of ${entityTitle(selectedWorkItem)}`,
+                "backlog",
+                {
+                  workItemType: selectedWorkItem.workItemType || selectedWorkItem.itemType || "task",
+                  description: selectedWorkItem.description || "",
+                  priority: selectedWorkItem.priority ?? null,
+                  parentId: selectedWorkItem.parentId || null,
+                },
+              ).then((createdId) => {
+                if (createdId) openWorkOrRecord(createdId);
+              });
+            }}
+            onCreateControlledOption={createControlledOption}
+            onLayoutChange={setHomeItemLayout}
+            onOpenCollab={
+              selectedWorkItem.projectId
+                ? () => navigate(collabProjectPath(String(selectedWorkItem.projectId)))
+                : undefined
+            }
+            onOpenParent={(id) => openWorkOrRecord(id)}
+            onUpdateTask={updateProjectTask}
+            parentEditor={<span />}
+            projects={projects}
+            sprints={sprints}
+            tags={categories}
+            tasks={tasks}
+            workspaceMembers={workspaceMembers}
+            notebookEntries={notebookEntries}
+            workspaceTables={visibleTables}
+            workspaceRecords={workspaceRecords}
+            onOpenNote={(noteId) => {
+              setSelectedWorkItemId(null);
+              navigate(`/notes?note=${encodeURIComponent(noteId)}`);
+            }}
+            onOpenRecord={(tableId, recordId) => {
+              setSelectedWorkItemId(null);
+              navigate(
+                `/tables/${encodeURIComponent(tableId)}?record=${encodeURIComponent(recordId)}`,
+              );
+            }}
+          />,
+          document.body,
+        )}
         {notice && (
           <Toast kind={noticeKind} onDismiss={() => setNotice("")}>
             {notice}
@@ -8245,82 +8336,6 @@ export function DelivereeWorkspace() {
                   />
                 ) : null}
               </div>
-              {selectedWorkItem && isItemModalV2Enabled() && createPortal(
-                <ItemModal
-                  item={selectedWorkItem}
-                  itemKey={String(
-                    selectedWorkItem.projectKey ||
-                      selectedWorkItem.key ||
-                      selectedWorkItem.id ||
-                      "",
-                  ).slice(0, 24)}
-                  layout={homeItemLayout}
-                  onArchive={() =>
-                    void updateProjectTask(selectedWorkItem.id, {
-                      status: "archived",
-                      archivedAt: new Date().toISOString(),
-                    })
-                  }
-                  onAskOdysseus={() => {
-                    void openOdysseusPanel({
-                      kind: "item",
-                      entityId: String(selectedWorkItem.id),
-                      label: entityTitle(selectedWorkItem),
-                    });
-                  }}
-                  onChangeType={(kind) =>
-                    void updateProjectTask(selectedWorkItem.id, {
-                      workItemType: kind,
-                      itemType: kind,
-                    })
-                  }
-                  onClose={() => openWorkOrRecord(null)}
-                  onDuplicate={() => {
-                    void addProjectTask(
-                      String(selectedWorkItem.projectId || ""),
-                      `Copy of ${entityTitle(selectedWorkItem)}`,
-                      "backlog",
-                      {
-                        workItemType: selectedWorkItem.workItemType || selectedWorkItem.itemType || "task",
-                        description: selectedWorkItem.description || "",
-                        priority: selectedWorkItem.priority ?? null,
-                        parentId: selectedWorkItem.parentId || null,
-                      },
-                    ).then((createdId) => {
-                      if (createdId) openWorkOrRecord(createdId);
-                    });
-                  }}
-                  onCreateControlledOption={createControlledOption}
-                  onLayoutChange={setHomeItemLayout}
-                  onOpenCollab={
-                    selectedWorkItem.projectId
-                      ? () => navigate(collabProjectPath(String(selectedWorkItem.projectId)))
-                      : undefined
-                  }
-                  onOpenParent={(id) => setSelectedWorkItemId(id)}
-                  onUpdateTask={updateProjectTask}
-                  parentEditor={<span />}
-                  projects={projects}
-                  sprints={sprints}
-                  tags={categories}
-                  tasks={tasks}
-                  workspaceMembers={workspaceMembers}
-                  notebookEntries={notebookEntries}
-                  workspaceTables={visibleTables}
-                  workspaceRecords={workspaceRecords}
-                  onOpenNote={(noteId) => {
-                    setSelectedWorkItemId(null);
-                    navigate(`/notes?note=${encodeURIComponent(noteId)}`);
-                  }}
-                  onOpenRecord={(tableId, recordId) => {
-                    setSelectedWorkItemId(null);
-                    navigate(
-                      `/tables/${encodeURIComponent(tableId)}?record=${encodeURIComponent(recordId)}`,
-                    );
-                  }}
-                />,
-                document.body,
-              )}
             </>
           ) : (
           <>
@@ -8696,16 +8711,17 @@ export function DelivereeWorkspace() {
             pending={reviewItems}
           />
         ) : centerView === "items" ? (
-          <div className={`do-my-work-shell ${lens.kind === "my-work" && lens.section === "today" ? "is-today" : ""} ${itemRouteUsesDailyPlan && !focusRoute ? "is-daily-plan" : ""}`} data-testid="my-work-shell">
-            {lens.kind === "my-work" && !dailyPlanEnabled && !runAllowed ? (
+          <div className={`do-my-work-shell ${lens.kind === "my-work" && lens.section === "today" ? "is-today" : ""} ${itemRouteUsesDailyPlan && !focusRoute && !quickRoute ? "is-daily-plan" : ""}`} data-testid="my-work-shell">
+            {lens.kind === "my-work" && !dailyPlanEnabled && !runAllowed && !quickRoute ? (
               <DailyPlanOptIn compact={Boolean(mobileCore)} />
             ) : null}
-            {lens.kind === "my-work" && (!itemRouteUsesDailyPlan || runAllowed) && (
+            {lens.kind === "my-work" && (
               <div className="do-my-work-navigation">
                 <WorkspaceViewNav
                   active={lens.section}
                   items={[
                     ...(runAllowed ? [{ id: "focus", label: tr("Focus", "Enfoque"), to: WORK_FOCUS_PATH, testId: "my-work-focus-tab" }] : []),
+                    { id: "quick", label: tr("Quick list", "Lista rápida"), to: QUICK_WORK_PATH, testId: "my-work-quick-tab" },
                     ...(itemRouteUsesDailyPlan ? [{ id: "assigned", label: tr("My items", "Mis ítems"), to: "/my-work" }] : [
                     { id: "today", label: t("myWorkToday"), to: "/my-work/today", testId: "my-work-today-tab" },
                     { id: "assigned", label: tr("My items", "Mis ítems"), to: "/my-work" },
@@ -8719,14 +8735,14 @@ export function DelivereeWorkspace() {
                   ]}
                   label={tr("My Work views", "Vistas de Mi trabajo")}
                 />
-                {!focusRoute && !dailyPlanEnabled && isOverviewEnabled() && (
+                {!focusRoute && !quickRoute && !dailyPlanEnabled && isOverviewEnabled() && (
                   <button aria-pressed={showMyWorkOverview} className="cw-btn cw-btn-ghost cw-btn-sm" onClick={() => setShowMyWorkOverview((visible) => !visible)} type="button">
                     {tr("Overview", "Resumen")}
                   </button>
                 )}
               </div>
             )}
-            {lens.kind === "my-work" && !focusRoute && isOverviewEnabled() && showMyWorkOverview && user?.uid ? (
+            {lens.kind === "my-work" && !focusRoute && !quickRoute && isOverviewEnabled() && showMyWorkOverview && user?.uid ? (
               <MyWorkOverview
                 actor={personalActor}
                 members={workspaceMembers}
@@ -8776,7 +8792,20 @@ export function DelivereeWorkspace() {
                 />
               </>
             )}
-            {focusRoute || lens.kind === "certo-run" ? (
+            {quickRoute ? (
+              workspace && user ? (
+                <div className="do-work-focus-content">
+                  <Suspense fallback={<div className="do-panel-empty">{tr("Loading quick list…", "Cargando lista rápida…")}</div>}>
+                    <QuickWorkLazy key={`${user.uid}:${workspace.id}`} workspaceId={workspace.id}
+                      items={quickWorkTasks} tags={categories} onOpen={openWorkOrRecord}
+                      onCreate={(title, patch) => addProjectTask("", title, "backlog", {
+                        ...patch, visibility: "private", workItemType: "pbi",
+                      })}
+                      onUpdate={updateProjectTask} />
+                  </Suspense>
+                </div>
+              ) : null
+            ) : focusRoute || lens.kind === "certo-run" ? (
               runAllowed && focusRoute && workspace && user ? (
                 <div className="do-work-focus-content"><Suspense fallback={<div className="do-panel-empty">{tr("Loading Focus…", "Cargando Enfoque…")}</div>}>
                   {historyTab ? (
