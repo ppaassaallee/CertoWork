@@ -39,6 +39,16 @@ export function tagLabels(record: any, tags: TagLike[]): string[] {
   });
 }
 
+/** Group a row once, under its first usable tag. Missing catalog IDs aren't display labels. */
+export function primaryTagLabel(record: object, tags: TagLike[]) {
+  return tagLabels(record, tags).find((label) => label !== "Unresolved tag") || "";
+}
+
+/** Preserve existing ID-based saved filters while allowing name-based filters. */
+export function tagViewFilterValues(record: object, tags: TagLike[]) {
+  return [...new Set([...tagIds(record), ...tagLabels(record, tags).filter((label) => label !== "Unresolved tag")])];
+}
+
 export function matchesTag(record: any, tagId: string, catalog: TagLike[] = []) {
   if (tagId === "all") return true;
   const ids = tagIds(record);

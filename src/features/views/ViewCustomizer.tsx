@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EntityAdapter, FilterRule, SavedView } from "../../lib/views/types";
-import { t } from "../../lib/i18n";
+import { getLocale, t } from "../../lib/i18n";
+import { localize } from "../../lib/localize";
 import { applyPendingFilter } from "../../lib/views/filterDraft";
 import { isClassificationField } from "../../lib/projectClassification";
 
@@ -210,6 +211,9 @@ export function ViewCustomizer<Row>({
         <section className="cw-views-editor-section">
           <h3>{t("views.group")}</h3>
           <label className="cw-views-field"><span>{t("views.field")}</span><select aria-label={t("views.groupField")} onChange={(event) => setDraft((current) => ({ ...current, groupBy: event.target.value || null }))} value={draft.groupBy || ""}><option value="">{t("views.noGrouping")}</option>{groupColumns.map((column) => <option key={column.id} value={column.id}>{column.label}</option>)}</select></label>
+          {draft.groupBy === "tags" && adapter.kind !== "record" && <p>
+            {localize(getLocale(), "Groups use the first tag so rows appear only once. You can still filter by any tag.", "Los grupos usan la primera etiqueta para no duplicar filas. Puedes filtrar por cualquier etiqueta.")}
+          </p>}
         </section>
       ) : null}
 

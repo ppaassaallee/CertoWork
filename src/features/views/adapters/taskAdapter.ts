@@ -14,6 +14,7 @@ import { t } from "../../../lib/i18n";
 import { toDateKey } from "../../../shared/formatDate";
 import { canonicalWorkStatus, workStatusLabel, WORK_STATUSES } from "../../../lib/workStatuses";
 import { removedLifecycleStatus } from "../../../lib/itemRemoval";
+import { primaryTagLabel, tagViewFilterValues, type TagLike } from "../../../lib/tagging";
 import {
   classificationColumns, classificationKey, makeItemProjectResolver,
   CLASSIFICATION_NO_PROJECT, CLASSIFICATION_UNAVAILABLE, type ClassifiedProject,
@@ -25,6 +26,7 @@ export type TaskRow = Record<string, unknown> & { id: string };
 export type TaskAdapterDeps = {
   actorId: string;
   workspaceId: string;
+  tagCatalog?: TagLike[];
   projects?: Array<ClassifiedProject & { title?: string; name?: string }>;
   classificationHierarchy?: readonly TaskRow[];
   translate?: (en: string, es: string) => string;
@@ -281,11 +283,8 @@ export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> 
       type: "tags",
       groupable: true,
       filterable: true,
-      read: (row) => {
-        if (Array.isArray(row.tags)) return row.tags.map(String);
-        if (Array.isArray(row.labels)) return row.labels.map(String);
-        return [];
-      },
+      read: (row) => tagViewFilterValues(row, deps.tagCatalog || []),
+      groupKey: (row) => primaryTagLabel(row, deps.tagCatalog || []),
       write: async (row, value) => {
         const tags = Array.isArray(value)
           ? value.map(String)

@@ -172,6 +172,33 @@ test("bulk classification survives reload and can be combined in a saved view", 
   await expect(list.getByRole("heading", { name: /Unclassified/ })).toHaveCount(0);
 });
 
+test("tag blocks have summaries, keyboard collapse, and select only expanded rows", async ({ page }) => {
+  await page.getByTestId("projects-more-filters").click();
+  await page.getByRole("button", { name: "Clear portfolio filters", exact: true }).click();
+  await page.getByTestId("views-group").click();
+  const editor = page.getByTestId("views-customizer");
+  await editor.getByRole("combobox").selectOption("tags");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  const list = page.getByTestId("projects-asana-list");
+  const delivery = list.getByTestId("view-group-block").filter({ has: page.getByRole("heading", { name: "Delivery 1 project" }) });
+  const none = list.getByTestId("view-group-block").filter({ has: page.getByRole("heading", { name: "No tag 1 project" }) });
+  await expect(delivery).toContainText("Live project");
+  await expect(none).toContainText("Completed project");
+  await expect(list.getByRole("heading", { name: /Internal/ })).toHaveCount(0);
+  await delivery.getByTestId("projects-row-select").click();
+  const toggle = delivery.getByRole("button", { name: "Delivery 1 project" });
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(delivery).not.toContainText("Live project");
+  await expect(none).toContainText("Completed project");
+  await expect(page.getByTestId("project-bulk-actions")).toHaveCount(0);
+  await list.getByTestId("projects-select-all-header").click();
+  await expect(none.getByTestId("projects-row-select")).toHaveAttribute("aria-label", "Deselect project");
+  await toggle.press("Space");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(delivery.getByTestId("projects-row-select")).toHaveAttribute("aria-label", "Select project");
+});
+
 for (const rejectWrite of [false, true]) {
   test(`Apply filters the projects immediately and ${rejectWrite ? "reports a failed save" : "persists after reload"}`, async ({ page }) => {
     if (rejectWrite) await page.evaluate(() => localStorage.setItem("reject-view-write", "1"));

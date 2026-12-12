@@ -17,6 +17,7 @@ const tasks = [
   { id: "standalone", title: "Review competitor portals", status: "backlog", workItemType: "pbi" },
 ].map(item => ({ ...item, projectId: project.id }));
 const archivedProject = { id: "archived", title: "Retired project", status: "archived" };
+const secondCategoryProject = { id: "operations", title: "Operations project", workCategory: "Internal Operations" };
 const historyTasks = [
   { id: "old-epic", title: "Archived epic", status: "archived", workItemType: "epic", projectId: project.id },
   { id: "old-feature", title: "Deleted feature", status: "todo", deletedAt: "2026-12-12", workItemType: "feature", projectId: project.id },
@@ -24,8 +25,18 @@ const historyTasks = [
   { id: "orphan-1", title: "Loose item one", status: "todo", workItemType: "pbi", projectId: "missing-1" },
   { id: "orphan-2", title: "Loose item two", status: "todo", workItemType: "pbi", projectId: "missing-2" },
 ];
-const myProjects = params.has("history") ? [project, archivedProject] : [project];
-const myTasks = params.has("history") ? [...tasks, ...historyTasks] : tasks;
+const myProjects = [
+  project,
+  ...(params.has("history") ? [archivedProject] : []),
+  ...(params.has("category-blocks") ? [secondCategoryProject] : []),
+];
+const myTasks = [
+  ...tasks,
+  ...(params.has("history") ? historyTasks : []),
+  ...(params.has("category-blocks") ? [{
+    id: "ops-work", title: "Review operations", status: "todo", workItemType: "pbi", projectId: secondCategoryProject.id,
+  }] : []),
+];
 const noop = () => undefined;
 
 function Fixture() {

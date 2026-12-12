@@ -13,9 +13,10 @@ type Row = {
   updatedAt?: string;
   workspaceId: string;
   userId: string;
+  tagIds?: string[];
 };
 const initial: Row[] = [
-  { id: "live", title: "Live project", status: "planning", workspaceId: "fixture", userId: "me" },
+  { id: "live", title: "Live project", status: "planning", workspaceId: "fixture", userId: "me", tagIds: ["tag-delivery", "tag-internal"] },
   {
     id: "deleted",
     title: "Deleted project",
@@ -39,6 +40,7 @@ const noop = () => {};
 const tasks: [] = [],
   risks: [] = [],
   members: [] = [];
+const tags = [{ id: "tag-delivery", name: "Delivery" }, { id: "tag-internal", name: "Internal" }];
 function Fixture() {
   const [projects, setProjects] = useState<Row[]>(
     () => JSON.parse(localStorage.getItem("fixture-projects") || "null") || initial,
@@ -94,6 +96,7 @@ function Fixture() {
         <ProjectCommandCenter
           projects={projects}
           tasks={tasks}
+          tags={tags}
           risks={risks}
           workspaceMembers={members}
           actorId="me"

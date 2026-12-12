@@ -212,8 +212,7 @@ function groupRows<Row>(
 
   const buckets = new Map<string, Row[]>();
   for (const row of rows) {
-    const raw = column.read(row);
-    const key = asString(raw) || "__none__";
+    const key = (column.groupKey ? column.groupKey(row) : asString(column.read(row))) || "__none__";
     const list = buckets.get(key) || [];
     list.push(row);
     buckets.set(key, list);

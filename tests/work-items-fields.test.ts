@@ -134,7 +134,7 @@ test("items and project backlog can paste a line-per-PBI list with tabbed subtas
 
 test("items and project backlog sort families by the parent, not each child", () => {
   assert.match(workItems, /sortHierarchyForest/);
-  assert.match(workItems, /hierarchyRoot\(item, tasks\)/);
+  assert.match(workItems, /hierarchyRoot\(item, parentPool\)/);
   assert.match(workItems, /FAMILY_GROUP_BY/);
   assert.match(workItems, /compareVisibleSiblings/);
 });

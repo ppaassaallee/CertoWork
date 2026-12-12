@@ -49,13 +49,21 @@ test("My Work keeps the project and its Epic visible when grouped by project typ
       export async function setLastUsedView() {}
     ` }),
   );
-  await page.goto(`${fixture}?my-work&es`);
+  await page.goto(`${fixture}?my-work&es&category-blocks`);
   await page.getByTestId("views-group").click();
   const editor = page.getByTestId("views-customizer");
   await editor.getByRole("combobox").selectOption({ label: "Tipo de proyecto" });
   await editor.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Entrega a clientes" })).toBeVisible();
   const project = page.getByTestId("my-work-project-section").filter({ hasText: "Sample project" });
+  await expect(project).toContainText("New customer portal");
+  const groupToggle = page.getByRole("button", { name: /Entrega a clientes/ });
+  await groupToggle.press("Enter");
+  await expect(groupToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(project).toHaveCount(0);
+  await expect(page.getByTestId("my-work-project-section").filter({ hasText: "Operations project" })).toContainText("Review operations");
+  await groupToggle.press("Space");
+  await expect(groupToggle).toHaveAttribute("aria-expanded", "true");
   await expect(project).toContainText("New customer portal");
   await expect(page.getByRole("heading", { name: "Sin proyecto" })).toHaveCount(0);
 });

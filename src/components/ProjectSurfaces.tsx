@@ -5475,6 +5475,10 @@ function ProjectCommandCenterInner({
   const [filter, setFilter] = useState("active");
   const [savedViewRemoved, setSavedViewRemoved] = useState<RemovedStatus[]>([]);
   const [visibleViewCount, setVisibleViewCount] = useState<number | null>(null);
+  const [expandedViewIds, setExpandedViewIds] = useState<string[] | null>(null);
+  const rememberExpandedViewIds = useCallback((ids: string[]) => {
+    setExpandedViewIds((current) => current?.length === ids.length && ids.every((id, index) => current[index] === id) ? current : ids);
+  }, []);
   const [statusFilters, setStatusFilters] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -5745,8 +5749,8 @@ function ProjectCommandCenterInner({
   );
   const visibleProjectCount = view === "overview" ? (visibleViewCount ?? sortedFiltered.length) : sortedFiltered.length;
   const visibleProjectIds = useMemo(
-    () => sortedFiltered.map((project) => project.id),
-    [sortedFiltered],
+    () => view === "overview" && expandedViewIds !== null ? expandedViewIds : sortedFiltered.map((project) => project.id),
+    [view, expandedViewIds, sortedFiltered],
   );
   const allVisibleProjectsSelected =
     visibleProjectIds.length > 0 &&
@@ -7160,11 +7164,13 @@ function ProjectCommandCenterInner({
               onRemovedViewChange={setSavedViewRemoved}
               includeRemovedStatuses={toolbarRemoved}
               onVisibleCountChange={setVisibleViewCount}
+              onVisibleIdsChange={rememberExpandedViewIds}
               onSelectionChange={setSelectedProjectIds}
               onUpdateProject={onUpdateProject}
               projects={sortedFiltered as Array<Record<string, unknown> & { id: string }>}
               risks={risks}
               selectedIds={selectedProjectIds}
+              tags={tags}
               tasks={livePortfolioTasks}
               workspaceId={workspaceId || String(projects[0]?.workspaceId || "")}
             />

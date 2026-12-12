@@ -33,6 +33,7 @@ import { WorkHistoryTools } from "../../components/WorkHistoryTools";
 import { clearDoneForce, isDoneWorkItem, setDoneViewAsks, useRevealDone, viewAsksForDone } from "../../lib/doneVisibility";
 import { isClassificationField, makeItemProjectResolver, PROJECT_CLASSIFICATION_FIELDS, type ClassifiedProject } from "../../lib/projectClassification";
 import { workStatusLabel } from "../../lib/workStatuses";
+import type { TagLike } from "../../lib/tagging";
 
 const LIST_LANG_KEY = "certoListLanguage";
 
@@ -146,6 +147,7 @@ export function MyWorkViewsSurface({
         actorId,
         workspaceId,
         projects,
+        tagCatalog: listBody.tags as TagLike[] | undefined,
         classificationHierarchy: [...(listBody.hierarchyTasks || []) as TaskRow[], ...tasks],
         translate: (en, es) => localize(locale, en, es),
         members,
@@ -153,7 +155,7 @@ export function MyWorkViewsSurface({
         onOpenCollab,
         onDuplicate,
       }),
-    [actorId, workspaceId, projects, members, onUpdateTask, onOpenCollab, onDuplicate, locale, listBody.hierarchyTasks, tasks],
+    [actorId, workspaceId, projects, members, onUpdateTask, onOpenCollab, onDuplicate, locale, listBody.tags, listBody.hierarchyTasks, tasks],
   );
   const defaultView = useMemo(() => adapter.defaultView(surface), [adapter]);
   const systemViews = useMemo(
@@ -221,7 +223,8 @@ export function MyWorkViewsSurface({
   const active = useMemo(() => normalizeTaskView(previewView?.id === selectedView.id ? previewView : selectedView), [previewView, selectedView]);
   const requestedHistory = useMemo(() => requestedRemovedStatuses(active.filters), [active.filters]);
   const renderBoard = canShowBoard && boardView && requestedHistory.length === 0;
-  const renderGroupedList = groupedLook && !listRenderer && !renderBoard && !isClassificationField(active.groupBy);
+  const hasHierarchyBlocks = isClassificationField(active.groupBy) || ["category", "tags", "client", "delivery", "phase"].includes(active.groupBy || "");
+  const renderGroupedList = groupedLook && !listRenderer && !renderBoard && !hasHierarchyBlocks;
   useEffect(() => {
     onGroupedListChange?.(renderGroupedList);
     return () => onGroupedListChange?.(false);
@@ -415,7 +418,7 @@ export function MyWorkViewsSurface({
             <button aria-pressed={!renderBoard} onClick={() => setBoardView(false)} type="button">{localize(locale, "List", "Lista")}</button>
             <button aria-pressed={renderBoard} disabled={requestedHistory.length > 0} onClick={() => setBoardView(true)} type="button">{localize(locale, "Board", "Tablero")}</button>
           </div>}
-          {!renderBoard && <button
+          {!renderBoard && !hasHierarchyBlocks && <button
             onClick={() => {
               const next = !groupedLook;
               setGroupedLook(next);
