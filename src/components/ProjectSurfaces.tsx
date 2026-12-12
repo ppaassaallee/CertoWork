@@ -5511,7 +5511,7 @@ function ProjectCommandCenterInner({
     projectIds: string[];
   } | null>(null);
   const [view, setView] = useState<PortfolioView>(
-    initialPortfolioView || "dashboard",
+    initialPortfolioView || "overview",
   );
   const selectPortfolioView = (next: PortfolioView) => {
     if (next === "economics" && !canViewFinance) return;
@@ -6511,7 +6511,7 @@ function ProjectCommandCenterInner({
                 }}
                 type="button"
               >
-                Clear all
+                {tr("Clear portfolio filters", "Limpiar filtros del portafolio")}
               </button>
             </div>
           )}
@@ -6528,13 +6528,13 @@ function ProjectCommandCenterInner({
                 onClick={() => setAdvancedFiltersOpen((current) => !current)}
                 type="button"
               >
-                <SlidersHorizontal size={14} /> Filters{activeFilterChips.length ? ` (${activeFilterChips.length})` : ""}
+                <SlidersHorizontal size={14} /> {tr("Portfolio filters", "Filtros del portafolio")}{activeFilterChips.length ? ` (${activeFilterChips.length})` : ""}
               </button>
             </div>
             <label>
               <Search size={14} />
               <input
-                aria-label="Search projects"
+                aria-label={tr("Search projects", "Buscar proyectos")}
                 onChange={(event) => {
                   const next = event.target.value;
                   setSearch(next);
@@ -6542,7 +6542,7 @@ function ProjectCommandCenterInner({
                     selectPortfolioView("overview");
                   }
                 }}
-                placeholder="Search project, client or service"
+                placeholder={tr("Search project, client or service", "Buscar proyecto, cliente o servicio")}
                 value={search}
               />
             </label>
@@ -6552,6 +6552,7 @@ function ProjectCommandCenterInner({
               <div className="do-command-filters">
                 {["planning", "active", "paused", "completed", "archived", "deleted"].map((value) => (
                   <button
+                    aria-pressed={statusFilters.includes(value)}
                     className={statusFilters.includes(value) ? "is-active" : ""}
                     key={value}
                     onClick={() => {
@@ -6585,7 +6586,7 @@ function ProjectCommandCenterInner({
                   }}
                   type="button"
                 >
-                  Clear filters
+                  {tr("Clear filters", "Limpiar filtros")}
                 </button>
               </div>
             </div>

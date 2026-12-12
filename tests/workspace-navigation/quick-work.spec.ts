@@ -5,6 +5,20 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/*", route => route.request().url().startsWith("http://localhost:3124/") ? route.continue() : route.abort());
 });
 
+test("copying outside a grouped My Work list cannot complete its items", async ({ page }) => {
+  await page.goto(`${fixture}#/my-work?grouped=1`);
+  await expect(page.getByTestId("grouped-items-list")).toBeVisible();
+  await page.keyboard.press("Meta+c");
+  await page.keyboard.press("Control+c");
+  await expect(page.getByTestId("sent-reply")).toBeEmpty();
+  await page.getByRole("button", { name:"Account setup", exact:true }).click();
+  await expect(page.getByRole("dialog", { name:/detail/i })).toBeVisible();
+  await expect(page.getByTestId("item-modal-v2").locator("textarea").first()).toHaveValue("Account setup");
+  await page.getByRole("button", { name:"Close", exact:true }).click();
+  await page.getByRole("button", { name:"Mark done: Account setup", exact:true }).click();
+  await expect(page.getByTestId("sent-reply")).toHaveText("pbi");
+});
+
 test("one list shows short work and errands, closes items and keeps future reminders separate", async ({ page }) => {
   await page.goto(`${fixture}#/my-work/quick`);
   await expect(page.getByRole("heading", { name:"Quick list", exact:true })).toBeVisible();

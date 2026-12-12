@@ -19,6 +19,8 @@ import {
   type TaskRow,
 } from "./adapters/taskAdapter";
 import { t } from "../../lib/i18n";
+import { localize } from "../../lib/localize";
+import { useLocale } from "../../lib/useLocale";
 import { normalizeTaskView } from "../../lib/views/filterDraft";
 import { actorEquivalentMemberIds } from "../../lib/myWorkItems";
 import { isRemovedWorkItem } from "../../lib/itemRemoval";
@@ -98,6 +100,7 @@ export function MyWorkViewsSurface({
   listBody,
   /** Optional escape hatch: spreadsheet ViewGrid instead of Asana list. */
   listRenderer,
+  onGroupedListChange,
   /** Hide heavy views chrome (for Daily Plan tray / mobile). */
   compact = false,
 }: {
@@ -121,7 +124,10 @@ export function MyWorkViewsSurface({
     memberIds: string[];
   }) => ReactNode;
   compact?: boolean;
+  onGroupedListChange?(active: boolean): void;
 }) {
+  const locale = useLocale();
+  const writeError = localize(locale, "Couldn't save the item. Try again.", "No se pudo guardar el ítem. Inténtalo de nuevo.");
   const surface: Surface = "my-work";
   const meMemberIds = useMemo(
     () =>
@@ -152,6 +158,11 @@ export function MyWorkViewsSurface({
   const [remoteViews, setRemoteViews] = useState<SavedView[]>([]);
   const [previewView, setPreviewView] = useState<SavedView | null>(null);
   const [groupedLook, setGroupedLook] = useState(() => listLanguageOn());
+  const renderGroupedList = groupedLook && !listRenderer;
+  useEffect(() => {
+    onGroupedListChange?.(renderGroupedList);
+    return () => onGroupedListChange?.(false);
+  }, [onGroupedListChange, renderGroupedList]);
   const [activeId, setActiveId] = useState(defaultView.id);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [customizerSection, setCustomizerSection] = useState<CustomizerSection>("customize");
@@ -402,16 +413,24 @@ export function MyWorkViewsSurface({
             }}
             type="button"
           >
-            {groupedLook ? "Classic list" : "Grouped list"}
+            {groupedLook ? localize(locale, "Classic list", "Lista clásica") : localize(locale, "Grouped list", "Lista agrupada")}
           </button>
         </div>
-        {groupedLook && !listRenderer ? (
+        {renderGroupedList ? (
           <GroupedItemsList
             density={active.density === "compact" ? "compact" : "regular"}
             groupedRows={appliedResult.groups.map((group) => ({ key: group.key, label: group.label, items: group.rows.filter((row) => revealDone || !isDoneWorkItem(row)).map(toGroupedItem) }))}
             items={listedRows.map(toGroupedItem)}
-            onComplete={(id) => void onUpdateTask(id, { status: "done" })}
-            onDueChange={(id, due) => void onUpdateTask(id, { dueDate: due })}
+            onComplete={(id) => {
+              setViewError("");
+              void Promise.resolve(onUpdateTask(id, { status: "done", completedAt: new Date().toISOString() }))
+                .catch(() => setViewError(writeError));
+            }}
+            onDueChange={(id, due) => {
+              setViewError("");
+              void Promise.resolve(onUpdateTask(id, { dueDate: due || null }))
+                .catch(() => setViewError(writeError));
+            }}
             onOpen={(id) => listBody.onSelectItem(id)}
           />
         ) : listRenderer ? (

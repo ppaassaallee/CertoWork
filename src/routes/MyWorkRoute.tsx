@@ -12,6 +12,7 @@ export type MyWorkRouteProps = {
   ctxExtras?: Record<string, unknown>;
   onOpenCollab?: (projectId: string) => void;
   onOpenItem?: (id: string) => void;
+  onGroupedListChange?: (active: boolean) => void;
   onUpdateTask: (taskId: string, patch: Record<string, unknown>) => void | Promise<void>;
   overviewSlot?: React.ReactNode;
   sectionTasks?: any[];
@@ -31,6 +32,7 @@ function MyWorkRouteInner({
   ctxExtras,
   onOpenCollab,
   onOpenItem,
+  onGroupedListChange,
   onUpdateTask,
   overviewSlot,
   sectionTasks,
@@ -55,6 +57,7 @@ function MyWorkRouteInner({
         members={members as any[]}
         onOpenCollab={onOpenCollab}
         onOpenItem={onOpenItem}
+        onGroupedListChange={onGroupedListChange}
         onUpdateTask={onUpdateTask}
         preferredSystemViewId={preferredSystemViewId}
         projects={projects as any[]}

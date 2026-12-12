@@ -186,6 +186,8 @@ export function ProjectsViewsSurface({
   const [activeId, setActiveId] = useState(defaultView.id);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [customizerSection, setCustomizerSection] = useState<CustomizerSection>("customize");
+  const [previewView, setPreviewView] = useState<SavedView | null>(null);
+  const [viewNotice, setViewNotice] = useState("");
   const [sharingProjectId, setSharingProjectId] = useState("");
   const [shareMemberId, setShareMemberId] = useState("");
   const [sharingBusy, setSharingBusy] = useState(false);
@@ -213,7 +215,8 @@ export function ProjectsViewsSurface({
     void refresh();
   }, [refresh]);
 
-  const active = views.find((view) => view.id === activeId) || defaultView;
+  const active = (previewView?.workspaceId === workspaceId ? previewView : null)
+    || views.find((view) => view.id === activeId) || defaultView;
   // Force list layout even if a saved table view was last used.
   const listView: SavedView =
     active.layout === "table" ? { ...active, layout: "list" } : active;
@@ -354,6 +357,8 @@ export function ProjectsViewsSurface({
         }}
         onOpenCustomizer={(section = "customize") => { setCustomizerSection(section); setCustomizerOpen(true); }}
         onSelect={(viewId) => {
+          setPreviewView(null);
+          setViewNotice("");
           setActiveId(viewId);
           void setLastUsedView(actorId, surface, viewId);
         }}
@@ -364,6 +369,7 @@ export function ProjectsViewsSurface({
         }
         views={dedupeViewsForDisplay(views, listView.id)}
       />
+      {viewNotice && <p className="cw-views-error" role="alert">{viewNotice}</p>}
       <div className="cw-views-body is-asana-list" data-testid="projects-asana-list">
         <div className="do-projects-asana-list">
           <div className="do-projects-asana-head" role="row">
@@ -531,16 +537,25 @@ export function ProjectsViewsSurface({
       <ViewCustomizer
         adapter={adapter}
         onChange={(next) => {
+          setPreviewView(next);
+          setViewNotice("");
           void (async () => {
-            const saved = await ensurePersisted(next);
-            setViews((current) =>
-              current.map((view) => (view.id === saved.id ? saved : view)),
-            );
-            setActiveId(saved.id);
+            try {
+              const saved = await ensurePersisted(next);
+              setViews((current) =>
+                current.map((view) => (view.id === saved.id ? saved : view)),
+              );
+              setActiveId(saved.id);
+              setPreviewView(current => current === next ? null : current);
+            } catch {
+              setViewNotice(tr("Changes applied here, but the saved view could not be updated.", "Los cambios se aplicaron aquí, pero no se pudo actualizar la vista guardada."));
+            }
           })();
         }}
         onClose={() => setCustomizerOpen(false)}
         onReset={() => {
+          setPreviewView(null);
+          setViewNotice("");
           setActiveId(defaultView.id);
           setCustomizerOpen(false);
         }}

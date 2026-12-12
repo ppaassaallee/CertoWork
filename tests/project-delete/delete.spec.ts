@@ -2,11 +2,11 @@ import { test, expect } from "@playwright/test";
 const storageStub = `
 const template={id:"trash",workspaceId:"fixture",surface:"projects-list",name:"Deleted projects",scope:"personal",ownerId:"me",layout:"list",columns:[{id:"title"},{id:"status"}],quickActions:[],filters:[{columnId:"status",op:"eq",value:"deleted"}],sort:[],groupBy:null,density:"comfortable",createdAt:"2026-11-24",updatedAt:"2026-11-24"};
 export async function listViews(){return JSON.parse(localStorage.getItem("fixture-views")||"null")||[template]}
-export async function createView(value){const result={...value,id:crypto.randomUUID(),isDefault:false};const all=await listViews();localStorage.setItem("fixture-views",JSON.stringify([...all,result]));return result}
+export async function createView(value){if(localStorage.getItem("reject-view-write"))throw Error("Fixture write rejected");const result={...value,id:crypto.randomUUID(),isDefault:false};const all=await listViews();localStorage.setItem("fixture-views",JSON.stringify([...all,result]));return result}
 export async function updateView(id,patch){const all=await listViews();const next=all.map(row=>row.id===id?{...row,...patch}:row);localStorage.setItem("fixture-views",JSON.stringify(next));return next.find(row=>row.id===id)}
 export async function deleteView(){}
 export function nextPersonalViewName(){return "My view"}
-export async function persistDefaultCopy(value){return createView(value)}
+export async function persistDefaultCopy(value,userId,name){return createView({...value,name,scope:"personal",ownerId:userId})}
 export function getLastUsedViewId(){return localStorage.getItem("fixture-last-view")}
 export async function setLastUsedView(user,surface,id){localStorage.setItem("fixture-last-view",id)}
 `;
@@ -24,7 +24,7 @@ test("default and Clear all hide deleted; acknowledged soft deletion stays remov
   await expect(list).toContainText("Live project");
   await expect(list).not.toContainText("Deleted project");
   await expect(list).not.toContainText("Tombstone project");
-  await page.getByRole("button", { name: "Clear all", exact: true }).click();
+  await page.getByRole("button", { name: "Clear portfolio filters", exact: true }).click();
   await expect(list).toContainText("Completed project");
   await expect(list).not.toContainText("Deleted project");
   await expect(list).not.toContainText("Tombstone project");
@@ -75,3 +75,46 @@ test("an empty saved view keeps its filters and offers a way to review them", as
   await expect(deleted).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("No projects are visible in this view.")).toBeVisible();
 });
+
+test("portfolio status filters change the mobile project list", async ({ page }) => {
+  await page.setViewportSize({ width:390, height:740 });
+  const list = page.getByTestId("projects-asana-list");
+  await expect(list).toContainText("Live project");
+  await page.getByTestId("projects-more-filters").click();
+  await page.getByTestId("projects-advanced-filters").getByRole("button", { name:"Completed", exact:true }).click();
+  await expect(list).toContainText("Completed project");
+  await expect(list).not.toContainText("Live project");
+  await page.getByRole("button", { name:"Clear portfolio filters", exact:true }).click();
+  await expect(list).toContainText("Live project");
+});
+
+test("keyboard focus enters saved-view filters and returns on Escape", async ({ page }) => {
+  const filter = page.getByTestId("views-filter");
+  await filter.focus();
+  await filter.press("Enter");
+  await expect(page.getByTestId("views-customizer").getByRole("combobox", { name:"Field" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(filter).toBeFocused();
+});
+
+for (const rejectWrite of [false, true]) {
+  test(`Apply filters the projects immediately and ${rejectWrite ? "reports a failed save" : "persists after reload"}`, async ({ page }) => {
+    if (rejectWrite) await page.evaluate(() => localStorage.setItem("reject-view-write", "1"));
+    await page.getByTestId("views-filter").click();
+    const editor = page.getByTestId("views-customizer");
+    await editor.getByRole("combobox", { name:"Field" }).selectOption("title");
+    await editor.getByRole("combobox", { name:"Condition" }).selectOption("contains");
+    await editor.getByRole("textbox", { name:"Value" }).fill("Missing project");
+    await editor.getByRole("button", { name:"Apply", exact:true }).click();
+    const list = page.getByTestId("projects-asana-list");
+    await expect(list).not.toContainText("Live project");
+    if (rejectWrite) {
+      await expect(page.getByRole("alert")).toContainText("the saved view could not be updated");
+    } else {
+      await expect(page.getByRole("button", { name:"My view", exact:true })).toHaveAttribute("aria-pressed", "true");
+      await page.reload();
+      await expect(page.getByRole("button", { name:"My view", exact:true })).toHaveAttribute("aria-pressed", "true");
+      await expect(list).not.toContainText("Live project");
+    }
+  });
+}

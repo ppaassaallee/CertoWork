@@ -1,0 +1,17 @@
+.grouped-lists .grouped-cols, .grouped-lists .grouped-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(58px, .2fr) minmax(70px, .3fr) minmax(108px, .3fr) minmax(48px, .2fr) auto;
+  gap: 8px; align-items: center; padding: 7px 12px;
+}
+.grouped-lists .grouped-cols { color: var(--c-ink-3); font-size: 11px; }
+.grouped-lists .grouped-row { min-height: 44px; border-block-start: 1px solid var(--c-line, #e1e4ec); font-size: 13px; }
+.grouped-lists.is-compact .grouped-row { min-height: 36px; }
+.grouped-lists .grouped-item-title { min-width: 0; border: 0; background: transparent; text-align: start; font: inherit; font-weight: 650; color: inherit; padding: 5px 0; overflow-wrap: anywhere; cursor: pointer; }
+.grouped-item-title:hover { text-decoration: underline; }
+.grouped-lists .grouped-row input { min-width: 0; max-width: 100%; color: inherit; font: inherit; background: transparent; border: 1px solid var(--c-line, #e1e4ec); border-radius: 6px; }
+.grouped-lists .grouped-project { overflow-wrap: anywhere; color: var(--c-ink-2); }
+.grouped-lists .grouped-row :is(button, input):focus-visible { outline: 2px solid var(--c-blue, #2743bf); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .grouped-lists .grouped-cols { display: none; }
+  .grouped-lists .grouped-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .grouped-lists .grouped-item-title { grid-column: 1 / -1; }
+}

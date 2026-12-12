@@ -89,7 +89,7 @@ test("projects portfolio opens on the stage summary and keeps the Asana list", (
     resolve("src/components/DelivereeWorkspace.tsx"),
     "utf8",
   );
-  assert.match(projectSurfaces, /initialPortfolioView \|\| "dashboard"/);
+  assert.match(projectSurfaces, /initialPortfolioView \|\| "overview"/);
   assert.match(projectSurfaces, /data-testid="projects-view-dashboard"/);
   assert.match(projectSurfaces, /By stage/);
   assert.match(projectSurfaces, /data-testid="projects-view-list"/);

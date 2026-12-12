@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { DAvatarStack, DPill } from "../../desktop/ui";
+import { localize } from "../../lib/localize";
+import { useLocale } from "../../lib/useLocale";
 import "../../desktop/ui/desktop-ui.css";
+import "./groupedItemsList.css";
 
 export type GroupedListItem = {
   id: string;
@@ -48,113 +51,57 @@ export function GroupedItemsList({
   onDueChange?: (id: string, due: string) => void;
 }) {
   const groups = useMemo(() => {
-    if (groupedRows) return groupedRows.map((group) => [group.label || "Items", group.items] as const);
+    if (groupedRows) return groupedRows.filter(group => group.items.length > 0)
+      .map((group) => [group.key, group.label, group.items] as const);
     const map = new Map<string, GroupedListItem[]>();
     for (const it of items) {
       const key = it.status || "Backlog";
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(it);
     }
-    return [...map.entries()];
+    return [...map.entries()].map(([status, rows]) => [status, status, rows] as const);
   }, [groupedRows, items]);
 
-  const flat = useMemo(() => groups.flatMap(([, rows]) => rows), [groups]);
-  const [focus, setFocus] = useState(0);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (e.key === "j") {
-        e.preventDefault();
-        setFocus((f) => Math.min(flat.length - 1, f + 1));
-      } else if (e.key === "k") {
-        e.preventDefault();
-        setFocus((f) => Math.max(0, f - 1));
-      } else if (e.key === "Enter" && flat[focus]) {
-        onOpen(flat[focus].id);
-      } else if (e.key === "c" && flat[focus]) {
-        onComplete?.(flat[focus].id);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [flat, focus, onOpen, onComplete]);
-
-  const rowH = density === "compact" ? 36 : 44;
+  const locale = useLocale();
+  const tr = (en: string, es: string) => localize(locale, en, es);
 
   return (
-    <div className="grouped-lists d-root" data-testid="grouped-items-list">
-      {groups.map(([status, rows]) => {
+    <div className={`grouped-lists d-root is-${density}`} data-testid="grouped-items-list">
+      {groups.map(([key, label, rows]) => {
+        const status = label || tr("Items", "Ítems");
         const tint =
           STATUS_TINT[status.toLowerCase()] ||
           (status.toLowerCase().includes("progress") ? "is-progress" : "is-backlog");
         return (
-          <section className={`d-list-group ${tint}`} key={status} style={{ marginBottom: 14 }}>
+          <section className={`d-list-group ${tint}`} key={key} style={{ marginBottom: 14 }}>
             <div className="d-list-group-head">
               <span className="dot" style={{ width: 8, height: 8, borderRadius: 99, background: "currentColor" }} />
               <span className="mono">{status}</span>
               <span className="cnt">{rows.length}</span>
-              {onAddInStatus && <button aria-label={`Add in ${status}`} onClick={() => onAddInStatus(status)} type="button">+</button>}
+              {onAddInStatus && <button aria-label={`${tr("Add in", "Agregar en")} ${status}`} onClick={() => onAddInStatus(status)} type="button">+</button>}
             </div>
-            <div className="grouped-cols" style={{ display: "grid", gridTemplateColumns: "1fr 90px 120px 100px 80px", padding: "4px 12px", fontSize: 11, color: "var(--c-ink-3)" }}>
-              <span>Name</span>
-              <span>Priority</span>
-              <span>Project</span>
-              <span>Due</span>
-              <span>Assignee</span>
+            <div className="grouped-cols" aria-hidden="true">
+              <span>{tr("Name", "Nombre")}</span>
+              <span>{tr("Priority", "Prioridad")}</span>
+              <span>{tr("Project", "Proyecto")}</span>
+              <span>{tr("Due", "Vence")}</span>
+              <span>{tr("Assignee", "Asignado")}</span>
             </div>
-            {rows.map((row) => {
-              const idx = flat.findIndex((r) => r.id === row.id);
-              return (
-                <button
-                  className={`grouped-row${idx === focus ? " is-focus" : ""}`}
-                  key={row.id}
-                  onClick={() => onOpen(row.id)}
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 90px 120px 100px 80px",
-                    alignItems: "center",
-                    gap: 8,
-                    width: "100%",
-                    height: rowH,
-                    padding: "0 12px",
-                    border: 0,
-                    background: idx === focus ? "rgba(37,71,196,.08)" : "transparent",
-                    textAlign: "left",
-                    fontSize: 13,
-                    cursor: "pointer",
-                  }}
-                  type="button"
-                >
-                  <span>
-                    <span className="mono" style={{ color: "var(--c-ink-3)", marginRight: 8 }}>
-                      {row.monoId || row.id.slice(0, 6)}
-                    </span>
-                    {row.title}
-                  </span>
-                  <DPill tone={priorityTone(row.priority)}>{row.priority || "Not set"}</DPill>
-                  <span style={{ color: "var(--c-ink-2)", fontSize: 12 }}>{row.projectName || "—"}</span>
-                  <span>
-                    {row.due ? (
-                      row.due
-                    ) : (
-                      <span
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const v = window.prompt("Due date YYYY-MM-DD");
-                          if (v) onDueChange?.(row.id, v);
-                        }}
-                        style={{ color: "var(--c-blue)" }}
-                      >
-                        Add date
-                      </span>
-                    )}
-                  </span>
-                  <DAvatarStack labels={row.assignees || []} />
+            {rows.map((row) => (
+              <div className="grouped-row" key={row.id}>
+                <button className="grouped-item-title" onClick={() => onOpen(row.id)} type="button">
+                  {row.monoId && <span className="mono">{row.monoId} </span>}{row.title}
                 </button>
-              );
-            })}
+                <DPill tone={priorityTone(row.priority)}>{row.priority || tr("Not set", "Sin prioridad")}</DPill>
+                <span className="grouped-project">{row.projectName || "—"}</span>
+                {onDueChange ? <input aria-label={`${tr("Due date", "Fecha de entrega")}: ${row.title}`} type="date"
+                  value={row.due?.slice(0, 10) || ""} onChange={event => onDueChange(row.id, event.target.value)} /> : <span>{row.due || "—"}</span>}
+                <DAvatarStack labels={row.assignees || []} />
+                {onComplete && !["done", "completed", "closed", "archived", "cancelled", "deleted"].includes(row.status.toLowerCase()) &&
+                  <button className="cw-btn cw-btn-ghost cw-btn-sm grouped-done" type="button"
+                    aria-label={`${tr("Mark done", "Marcar como terminado")}: ${row.title}`} onClick={() => onComplete(row.id)}>{tr("Done", "Terminar")}</button>}
+              </div>
+            ))}
           </section>
         );
       })}
