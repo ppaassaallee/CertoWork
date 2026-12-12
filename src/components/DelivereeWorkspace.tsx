@@ -243,6 +243,7 @@ import type { FocusChange } from "../features/start-working/StartWorking";
 import { focusEligible, followUpPatch, noteText, type FocusWorkItem } from "../features/start-working/model";
 import { getTodayKey } from "../features/dailyPlan/dateKeys";
 import { isRemovedWorkItem } from "../lib/itemRemoval";
+import { makeItemProjectResolver } from "../lib/projectClassification";
 import { bindItemHistoryWriter, pushEdit, recordItemEdit } from "../lib/editHistory";
 import { UndoToast } from "./UndoToast";
 import { CloseGuardDialog } from "./CloseGuardDialog";
@@ -1951,7 +1952,7 @@ export function DelivereeWorkspace() {
     () => quickRoute ? tasks.filter(item => isMyWorkItem(item, personalActor, workspaceMembers)) : [],
     [quickRoute, tasks, personalActor, workspaceMembers],
   );
-  const myWorkTasks = useMemo(() => {
+  const myWorkCandidates = useMemo(() => {
     const section = lens.kind === "my-work" ? lens.section : "assigned";
     const tasksOnly = filterMyWorkTasks(tasks, section, personalActor, workspaceMembers);
     const recordSection =
@@ -1976,6 +1977,20 @@ export function DelivereeWorkspace() {
     workspaceMembers,
     workspaceRecords,
   ]);
+  const myWorkTasks = useMemo(() => {
+    const removedProjects = new Set(projects.filter(isRemovedWorkItem).map((project) => String(project.id)));
+    if (!removedProjects.size) return myWorkCandidates;
+    const resolveProject = makeItemProjectResolver(tasks, workspace?.id || "");
+    return myWorkCandidates.filter((row) => !removedProjects.has(resolveProject({ ...row, id: String(row.id || "") })));
+  }, [myWorkCandidates, projects, tasks, workspace?.id]);
+  const myWorkViewTasks = useMemo(() => {
+    if (centerView !== "items" && !showPhoneOverlay) return myWorkTasks;
+    const section = lens.kind === "my-work" ? lens.section : "assigned";
+    // Keep historical rows available to explicit view filters, but out of Today,
+    // reminders, focus recommendations and the counts based on myWorkTasks.
+    const removed = filterMyWorkTasks(tasks.filter(isRemovedWorkItem), section, personalActor, workspaceMembers, true);
+    return [...myWorkCandidates, ...removed];
+  }, [centerView, showPhoneOverlay, lens, myWorkTasks, myWorkCandidates, tasks, personalActor, workspaceMembers]);
   const todayMyWorkTasks = useMemo(() => {
     const tasksOnly = filterMyWorkTasks(tasks, "today", personalActor, workspaceMembers);
     const recordItems = buildMyWorkRecords({
@@ -8990,7 +9005,7 @@ export function DelivereeWorkspace() {
                         : null
                   }
                   projects={projects}
-                  tasks={myWorkTasks as Array<Record<string, unknown> & { id: string }>}
+                  tasks={myWorkViewTasks as Array<Record<string, unknown> & { id: string }>}
                   workspaceId={workspace?.id || ""}
                 />
               )}
@@ -9081,7 +9096,7 @@ export function DelivereeWorkspace() {
                     ? "system:my-work:week"
                     : null
               }
-              sectionTasks={myWorkTasks}
+              sectionTasks={myWorkViewTasks}
               workspaceId={workspace?.id || ""}
             />
             </Suspense>
@@ -9886,7 +9901,7 @@ export function DelivereeWorkspace() {
                     onOpenItem={(id) => openWorkOrRecord(id)}
                     onUpdateTask={updateProjectTask}
                     projects={projects}
-                    tasks={myWorkTasks as Array<Record<string, unknown> & { id: string }>}
+                    tasks={myWorkViewTasks as Array<Record<string, unknown> & { id: string }>}
                     workspaceId={workspace?.id || ""}
                   />
                 )}
@@ -9945,7 +9960,7 @@ export function DelivereeWorkspace() {
               members={workspaceMembers}
               onUpdateTask={updateProjectTask}
               projects={projects}
-              tasks={myWorkTasks as Array<Record<string, unknown> & { id: string }>}
+              tasks={myWorkViewTasks as Array<Record<string, unknown> & { id: string }>}
               workspaceId={workspace?.id || ""}
             />
           )}

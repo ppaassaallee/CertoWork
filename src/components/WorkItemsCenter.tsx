@@ -54,7 +54,8 @@ import {
 import { TIME_SECTOR_MODEL, normalizeTimeSector } from "../lib/operatingModel";
 import { type WorkLane } from "../lib/projectPortfolio";
 import { dedupeTagsByName, matchesTag, tagFilterOptions, tagIds, tagLabels, toggleTagWithCatalog, type TagLike } from "../lib/tagging";
-import { consumeDeleteGesture, isRemovedWorkItem, removedItemMatchesStatus, restoreItemPatch, softDeletePatch } from "../lib/itemRemoval";
+import { consumeDeleteGesture, isRemovedWorkItem, removedLifecycleStatus, restoreItemPatch, softDeletePatch, type RemovedStatus } from "../lib/itemRemoval";
+import { requestedRemovedStatuses } from "../lib/views/lifecycle";
 import { blockDoneWithOpenChildren, isMovingToDone, unfinishedDescendants } from "../lib/closeGuard";
 import { getTasksSnapshot } from "../data/selectors";
 import { describeItemEdit, pushEdit } from "../lib/editHistory";
@@ -75,6 +76,10 @@ import {
   writeMyWorkSectionOrder,
 } from "../lib/myWorkSectionOrder";
 import { itemGroupForView, rowActionsForView } from "../lib/myWorkSavedView";
+import {
+  classificationKey, classificationOptions, isClassificationField, makeItemProjectResolver,
+  CLASSIFICATION_NO_PROJECT, CLASSIFICATION_UNAVAILABLE,
+} from "../lib/projectClassification";
 import type { SavedView } from "../lib/views/types";
 import { PRODUCT_PHASES, WORK_CATEGORIES, productPhase, workCategory } from "../lib/workClassification";
 import {
@@ -555,8 +560,10 @@ function projectTitle(project: any) {
 const NO_PROJECT_LABEL = "No Project";
 
 function itemProjectTitle(item: any, projects: any[]) {
-  if (!item?.projectId) return NO_PROJECT_LABEL;
-  return projectTitle(projects.find((project) => project.id === item.projectId));
+  const project = projects.find((project) => project.id === item?.projectId);
+  if (!project) return NO_PROJECT_LABEL;
+  const removed = removedLifecycleStatus(project);
+  return removed ? `${projectTitle(project)} · ${workStatusLabel(removed)}` : projectTitle(project);
 }
 
 function itemProject(item: any, projects: any[]) {
@@ -673,13 +680,12 @@ function priorityValue(value: any) {
 }
 
 function canonicalStatus(item: any) {
-  if (isRemovedWorkItem(item)) return String(item?.status || "deleted").toLowerCase() || "deleted";
-  return canonicalWorkStatus(item);
+  return removedLifecycleStatus(item) || canonicalWorkStatus(item);
 }
 
-function matchesStatusFilter(item: any, statusFilter: string, showCompleted = false) {
-  if (!removedItemMatchesStatus(item, statusFilter)) return false;
-  if (statusFilter === "archived" || statusFilter === "deleted") return true;
+function matchesStatusFilter(item: any, statusFilter: string, showCompleted: boolean, requested: readonly RemovedStatus[]) {
+  const removed = removedLifecycleStatus(item);
+  if (removed) return removed === statusFilter || (["all", "open"].includes(statusFilter) && requested.includes(removed));
   return passesStatusView(item, statusFilter, showCompleted);
 }
 
@@ -1600,8 +1606,9 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
   );
   const baseProjectId = projectFilter !== "all" && projectFilter !== "no_project" ? projectFilter : activeProject?.id || "";
   const parentPool = hierarchyTasks?.length ? hierarchyTasks : tasks;
+  const requestedHistory = useMemo(() => requestedRemovedStatuses(savedView?.filters || []), [savedView?.filters]);
   const boardHierarchy = useMemo(
-    () => mode === "kanban" ? indexKanbanHierarchy(parentPool, workspaceId) : null,
+    () => mode === "kanban" ? indexKanbanHierarchy(parentPool.filter((item) => !isRemovedWorkItem(item)), workspaceId) : null,
     [mode, parentPool, workspaceId],
   );
   const boardCardPrefix = useId();
@@ -1665,7 +1672,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
       if (savedView?.showSubtasks === false && ancestorCandidateIds(item).length > 0) return false;
       const matchesProject = projectFilter === "all" ||
         (projectFilter === "no_project" ? !item.projectId : item.projectId === projectFilter);
-      const matchesStatus = matchesStatusFilter(item, statusFilter, showCompleted);
+      const matchesStatus = matchesStatusFilter(item, statusFilter, showCompleted, requestedHistory);
       const matchesPriority = priorityFilter === "all" || priorityValue(effectivePriority(item, pool)) === priorityFilter;
       const itemKind = workItemKind(item);
       const matchesType = typeFilter === "all" || itemKind === typeFilter;
@@ -1681,7 +1688,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     // applyView already sorted the incoming rows. A second project/priority sort
     // previously erased the user's selected view sort before painting the list.
     return savedView?.sort.length ? visible : sortItems(visible, primarySort, secondarySort, projects, pool);
-  }, [dateFilter, hierarchyTasks, ownerFilter, priorityFilter, productPhaseFilter, projectFilter, projects, query, primarySort, secondarySort, savedView, showCompleted, sprintFilter, statusFilter, tagFilter, tags, tasks, typeFilter, workCategoryFilter]);
+  }, [dateFilter, hierarchyTasks, ownerFilter, priorityFilter, productPhaseFilter, projectFilter, projects, query, primarySort, secondarySort, requestedHistory, savedView, showCompleted, sprintFilter, statusFilter, tagFilter, tags, tasks, typeFilter, workCategoryFilter]);
 
   const columnCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -3498,7 +3505,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     const visibleChildrenOf = (parentIdValue: string) =>
         sortHierarchySiblings(
         hierarchyChildren(childPool, parentIdValue).filter((child) =>
-          visibleItemIds.has(String(child.id)) && matchesStatusFilter(child, statusFilter, showCompleted),
+          visibleItemIds.has(String(child.id)) && matchesStatusFilter(child, statusFilter, showCompleted, requestedHistory),
         ),
         compare,
       );
@@ -3577,29 +3584,46 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
     }, {});
   }, [effectiveGroupBy, filtered, projects, tags, tasks]);
 
+  const classificationGroup = isMyWork && isClassificationField(savedView?.groupBy) ? savedView.groupBy : null;
   const myWorkSections = useMemo(() => {
     if (!isMyWork || effectiveGroupBy !== "project") return [];
+    const scopeProjects = projects.filter((project) => !project.workspaceId || project.workspaceId === workspaceId);
+    const byId = new Map(scopeProjects.map((project) => [String(project.id), project]));
+    const projectForItem = makeItemProjectResolver(parentPool, workspaceId);
+    const inboxLabel = localize(locale, "No project (Inbox)", "Sin proyecto (Entrada)");
+    const labels = classificationGroup
+      ? new Map(classificationOptions(scopeProjects, classificationGroup, (en, es) => localize(locale, en, es), true)
+        .map(({ id, label }, index) => [id, { label, index }]))
+      : null;
     // Titles are not unique. Group by immutable project id so two projects with
     // the same name never share a drop target or move one another's items.
     const byProject = groupMyWorkSections(filtered, (item) => {
-      const root = hierarchyRoot(item, parentPool);
-      return root?.projectId || item.projectId;
+      const id = projectForItem(item);
+      return byId.has(id) ? id : "";
     });
     const sections = [...byProject].map(([id, items]) => {
-      const match = projects.find((project) => String(project.id) === id && String(project.status || "").toLowerCase() !== "deleted");
+      const project = byId.get(id);
+      const removed = removedLifecycleStatus(project);
+      const categoryKey = classificationGroup
+        ? project ? classificationKey(project, classificationGroup) : id === NO_PROJECT_SECTION ? CLASSIFICATION_NO_PROJECT : CLASSIFICATION_UNAVAILABLE
+        : null;
+      const category = categoryKey ? labels?.get(categoryKey) : undefined;
       return {
         id,
-        label: id === NO_PROJECT_SECTION ? NO_PROJECT_LABEL : match ? projectTitle(match) : "Unknown project",
-        projectId: id === NO_PROJECT_SECTION ? null : match ? id : null,
-        canReceive: id === NO_PROJECT_SECTION || Boolean(match),
+        label: id === NO_PROJECT_SECTION ? inboxLabel : itemProjectTitle({ projectId: id }, scopeProjects),
+        projectId: id === NO_PROJECT_SECTION || removed ? null : id,
+        canReceive: !removed,
+        categoryKey,
+        category,
         items,
       };
     });
-    if (!sections.some((section) => section.id === NO_PROJECT_SECTION)) {
-      sections.push({ id: NO_PROJECT_SECTION, label: NO_PROJECT_LABEL, projectId: null, canReceive: true, items: [] });
+    if (!classificationGroup && !sections.some((section) => section.id === NO_PROJECT_SECTION)) {
+      sections.push({ id: NO_PROJECT_SECTION, label: inboxLabel, projectId: null, canReceive: true, categoryKey: null, category: undefined, items: [] });
     }
-    return orderSections(sections, sectionOrder);
-  }, [effectiveGroupBy, filtered, isMyWork, parentPool, projects, sectionOrder]);
+    const ordered = orderSections(sections, sectionOrder);
+    return classificationGroup ? ordered.sort((a, b) => (a.category?.index ?? 0) - (b.category?.index ?? 0)) : ordered;
+  }, [effectiveGroupBy, filtered, isMyWork, parentPool, projects, sectionOrder, classificationGroup, workspaceId, locale]);
 
   const renderBoardCard = (item: any) => {
     const kind = workItemKind(item);
@@ -5526,7 +5550,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
               <div className="do-items-bulk-popover is-wide">
                 <label><span>Priority</span><select aria-label="Bulk priority" disabled={Boolean(bulkProgress)} onChange={(event) => setBulkPriority(event.target.value)} value={bulkPriority}>{priorities.map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select><button disabled={Boolean(bulkProgress)} onClick={() => void updateBulk({ priority: bulkPriority === "N/A" ? null : bulkPriority }, "Updating priority")} type="button">Apply</button></label>
                 {onCreateSprint && <label><span>Sprint</span><select aria-label="Bulk sprint" disabled={Boolean(bulkProgress)} onChange={(event) => setBulkSprintId(event.target.value)} value={bulkSprintId}><option value="">Choose sprint</option><option value="none">Remove sprint</option>{projectSprints.map((sprint) => <option key={sprint.id} value={sprint.id}>{sprint.name || "Sprint"}</option>)}</select><button disabled={!bulkSprintId || Boolean(bulkProgress)} onClick={() => void updateBulk({ sprintId: bulkSprintId === "none" ? null : bulkSprintId }, "Updating sprint")} type="button">Apply</button></label>}
-                <label><span>Project</span><select aria-label="Bulk project" disabled={Boolean(bulkProgress)} onChange={(event) => setBulkProjectId(event.target.value)} value={bulkProjectId}><option value="">Choose project</option><option value="none">Remove from project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.title || project.name}</option>)}</select><button disabled={!bulkProjectId || Boolean(bulkProgress)} onClick={() => void updateBulk({ projectId: bulkProjectId === "none" ? null : bulkProjectId }, "Moving items")} type="button">Apply project</button></label>
+                <label><span>{tr("Project", "Proyecto")}</span><select aria-label={tr("Bulk project", "Proyecto en lote")} disabled={Boolean(bulkProgress)} onChange={(event) => setBulkProjectId(event.target.value)} value={bulkProjectId}><option value="">{tr("Choose project", "Elegir proyecto")}</option><option value="none">{tr("Remove from project", "Quitar del proyecto")}</option>{projects.filter((project) => !isRemovedWorkItem(project)).map((project) => <option key={project.id} value={project.id}>{project.title || project.name}</option>)}</select><button disabled={Boolean(bulkProgress) || (bulkProjectId !== "none" && !projects.some((project) => project.id === bulkProjectId && !isRemovedWorkItem(project)))} onClick={() => void updateBulk({ projectId: bulkProjectId === "none" ? null : bulkProjectId }, tr("Moving items", "Moviendo ítems"))} type="button">{tr("Assign to project", "Asignar a proyecto")}</button></label>
                 <label><span>Share</span><select aria-label="Share item with colleague" disabled={Boolean(bulkProgress)} onChange={(event) => setBulkShareId(event.target.value)} value={bulkShareId}><option value="">Choose person</option>{directoryMembers.map((member) => <option key={`share-${member.id}`} value={member.id}>{memberName(member)}</option>)}</select><button disabled={!bulkShareId || Boolean(bulkProgress)} onClick={() => void shareBulkItems()} type="button">Share</button></label>
                 <button className="is-danger" disabled={Boolean(bulkProgress)} onClick={() => void updateBulk({ status: "archived" }, "Archiving")} type="button">Archive selected</button>
               </div>
@@ -5634,23 +5658,28 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
             />
           ) : effectiveGroupBy === "hierarchy" ? renderHierarchy() : (
             <div className="do-items-groups">
-              {(isMyWork && effectiveGroupBy === "project" ? myWorkSections.map((section) => {
+              {(isMyWork && effectiveGroupBy === "project" ? myWorkSections.map((section, index) => {
                 const group = section.label;
                 const items = section.items;
                 const collapsed = collapsedGroups.includes(section.id);
                 return (
+                  <Fragment key={section.id}>
+                  {section.category && section.categoryKey !== myWorkSections[index - 1]?.categoryKey && (
+                    <h3 className="do-project-classification-heading">{section.category.label}</h3>
+                  )}
                   <section
                     className={`do-items-group${dragOverSectionId === section.id ? " is-section-over" : ""}`}
                     data-section-id={section.id}
                     data-testid="my-work-project-section"
                     key={section.id}
                     onDragOver={(event) => {
-                      if (!dragRef.current) return;
+                      if (classificationGroup || !dragRef.current) return;
                       event.preventDefault();
                       setDragOverSectionId(section.id);
                     }}
                     onDragLeave={() => setDragOverSectionId((current) => current === section.id ? null : current)}
                     onDrop={(event) => {
+                      if (classificationGroup) return;
                       event.preventDefault();
                       const drag = dragFromEvent(event);
                       setDragOverSectionId(null);
@@ -5678,7 +5707,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                     }}
                   >
                     <div className="do-items-section-head do-my-work-section-head">
-                      <button
+                      {!classificationGroup && <button
                         aria-label={`Drag to reorder ${group}`}
                         className="do-items-drag-handle"
                         data-testid="my-work-section-drag"
@@ -5693,7 +5722,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                         type="button"
                       >
                         <GripVertical size={14} />
-                      </button>
+                      </button>}
                       <button className="do-items-section-toggle" onClick={() => toggleGroup(section.id)} type="button">
                         <ChevronDown className={collapsed ? "is-collapsed" : ""} size={13} />
                         <strong>{group}</strong>
@@ -5705,6 +5734,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
                       <p className="do-items-section-empty">Drop an item here to remove it from its project.</p>
                     )}
                   </section>
+                  </Fragment>
                 );
               }) : Object.entries(grouped).sort(([left], [right]) => {
                 const leftIndex = groupSortIndex(effectiveGroupBy, left);

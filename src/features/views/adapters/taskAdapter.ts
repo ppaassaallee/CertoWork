@@ -12,7 +12,12 @@ import { localDateKey } from "../../../lib/dayplan/types";
 import { ancestorCandidateIds } from "../../../lib/itemHierarchy";
 import { t } from "../../../lib/i18n";
 import { toDateKey } from "../../../shared/formatDate";
-import { canonicalWorkStatus, WORK_STATUSES } from "../../../lib/workStatuses";
+import { canonicalWorkStatus, workStatusLabel, WORK_STATUSES } from "../../../lib/workStatuses";
+import { removedLifecycleStatus } from "../../../lib/itemRemoval";
+import {
+  classificationColumns, classificationKey, makeItemProjectResolver,
+  CLASSIFICATION_NO_PROJECT, CLASSIFICATION_UNAVAILABLE, type ClassifiedProject,
+} from "../../../lib/projectClassification";
 
 /** Loose row shape — My Work mixes tasks and table records. */
 export type TaskRow = Record<string, unknown> & { id: string };
@@ -20,7 +25,9 @@ export type TaskRow = Record<string, unknown> & { id: string };
 export type TaskAdapterDeps = {
   actorId: string;
   workspaceId: string;
-  projects?: Array<{ id: string; title?: string; name?: string }>;
+  projects?: Array<ClassifiedProject & { title?: string; name?: string }>;
+  classificationHierarchy?: readonly TaskRow[];
+  translate?: (en: string, es: string) => string;
   members?: Array<{ id: string; displayName?: string; email?: string }>;
   onUpdateTask: (taskId: string, patch: Record<string, unknown>) => Promise<void> | void;
   onOpenCollab?: (projectId: string) => void;
@@ -76,7 +83,7 @@ function addDaysIso(days: number): string {
 export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> {
   const projectLabel = (id: string) => {
     const project = (deps.projects || []).find((entry) => entry.id === id);
-    return project ? String(project.title || project.name || id) : id;
+    return project ? String(project.title || project.name || "") : "";
   };
 
   const columns: ColumnDef<TaskRow>[] = [
@@ -120,13 +127,14 @@ export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> 
       groupable: true,
       filterable: true,
       width: 120,
-      read: (row) => canonicalWorkStatus({ status: readString(row, ["status"]) }),
+      read: (row) => removedLifecycleStatus(row) || canonicalWorkStatus({ status: readString(row, ["status"]) }),
       write: async (row, value) => {
         await deps.onUpdateTask(row.id, statusPatch(row, canonicalWorkStatus({ status: String(value || "backlog") })));
       },
       options: () => [
         ...WORK_STATUSES.map((status) => ({ id: status.key, label: status.label, tone: "neutral" as const })),
-        { id: "archived", label: t("views.action.archive"), tone: "neutral" },
+        { id: "archived", label: workStatusLabel("archived"), tone: "neutral" },
+        { id: "deleted", label: workStatusLabel("deleted"), tone: "danger" },
       ],
     },
     {
@@ -411,6 +419,16 @@ export function buildTaskAdapter(deps: TaskAdapterDeps): EntityAdapter<TaskRow> 
       read: (row) => readDate(row, ["updatedAt"]),
     },
   ];
+  if (deps.classificationHierarchy) {
+    const projects = (deps.projects || []).filter((project) => !project.workspaceId || project.workspaceId === deps.workspaceId);
+    const byId = new Map(projects.map((project) => [project.id, project]));
+    const projectForItem = makeItemProjectResolver(deps.classificationHierarchy, deps.workspaceId);
+    columns.push(...classificationColumns<TaskRow>(projects, (row, field) => {
+      const id = projectForItem(row);
+      const project = byId.get(id);
+      return project ? classificationKey(project, field) : id ? CLASSIFICATION_UNAVAILABLE : CLASSIFICATION_NO_PROJECT;
+    }, deps.translate, true));
+  }
 
   const actions: ActionDef<TaskRow>[] = [
     {

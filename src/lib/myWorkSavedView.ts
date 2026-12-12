@@ -1,4 +1,5 @@
 import { ROW_QUICK_ACTIONS, type RowQuickAction } from "./quickActions";
+import { isClassificationField } from "./projectClassification";
 
 const columnAction: Record<string, RowQuickAction> = {
   project: "project",
@@ -27,6 +28,7 @@ export function rowActionsForView(columns: Array<{ id: string }>, current: reado
 }
 
 export function itemGroupForView(groupBy: string | null): string {
+  if (isClassificationField(groupBy)) return "project";
   const mapped: Record<string, string> = {
     project: "project",
     status: "status",

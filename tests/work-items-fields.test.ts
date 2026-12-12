@@ -188,7 +188,7 @@ test("hierarchy remembers expanded epics and can expand or collapse a level", ()
 test("expanded parents hide completed children unless status filter includes them", () => {
   assert.match(workItems, /matchesStatusFilter/);
   assert.match(workItems, /visibleChildrenOf/);
-  assert.match(workItems, /visibleItemIds\.has\(String\(child\.id\)\) && matchesStatusFilter\(child, statusFilter, showCompleted\)/);
+  assert.match(workItems, /visibleItemIds\.has\(String\(child\.id\)\) && matchesStatusFilter\(child, statusFilter, showCompleted, requestedHistory\)/);
 });
 
 test("completing an item animates before the default view removes it", () => {
@@ -332,8 +332,8 @@ test("items and backlog can select all visible rows and bulk-edit assignee, date
   assert.match(workItems, /bulkAssigneeId === "none" \? "Unassign"/);
   assert.match(workItems, /assigneeIds: \[\],/);
   assert.match(workItems, />Clear date</);
-  assert.match(workItems, /<option value="none">Remove from project<\/option>/);
-  assert.match(workItems, />Apply project</);
+  assert.match(workItems, /<option value="none">\{tr\("Remove from project", "Quitar del proyecto"\)\}<\/option>/);
+  assert.match(workItems, /tr\("Assign to project", "Asignar a proyecto"\)/);
   assert.match(css, /\.do-items-select-all/);
   assert.match(css, /\.do-items-select-all-label/);
 });

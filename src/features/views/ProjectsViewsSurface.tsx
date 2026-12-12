@@ -33,7 +33,10 @@ import { memberPublicLabel } from "../../lib/workspaceCollaboration";
 import { isSpanish } from "../../lib/i18n";
 import { useLocale } from "../../lib/useLocale";
 import { localize } from "../../lib/localize";
-import { projectLifecycleStatus, viewRequestsDeletedProjects } from "../../lib/projectVisibility";
+import { projectLifecycleStatus } from "../../lib/projectVisibility";
+import type { RemovedStatus } from "../../lib/itemRemoval";
+import { requestedRemovedStatuses } from "../../lib/views/lifecycle";
+import { classificationKey, isClassificationField, projectClassificationVisibleFields, type ClassifiedProject } from "../../lib/projectClassification";
 
 type ProjectMember = {
   id: string;
@@ -108,6 +111,7 @@ function isClosedStatus(status?: string) {
  */
 export function ProjectsViewsSurface({
   projects,
+  classificationProjects = projects,
   tasks = [],
   risks = [],
   actorId,
@@ -121,10 +125,12 @@ export function ProjectsViewsSurface({
   selectedIds,
   onSelectionChange,
   ctxExtras: _ctxExtras,
-  onDeletedViewChange,
+  onRemovedViewChange,
+  includeRemovedStatuses,
   onVisibleCountChange,
 }: {
   projects: ProjectRow[];
+  classificationProjects?: readonly ClassifiedProject[];
   tasks?: Array<Record<string, unknown> & { id?: string; projectId?: string; status?: string }>;
   risks?: Array<Record<string, unknown> & { projectId?: string }>;
   actorId: string;
@@ -138,7 +144,8 @@ export function ProjectsViewsSurface({
   selectedIds?: string[];
   onSelectionChange?(ids: string[]): void;
   ctxExtras?: Partial<ActionContext>;
-  onDeletedViewChange?: (requested: boolean) => void;
+  onRemovedViewChange?: (requested: RemovedStatus[]) => void;
+  includeRemovedStatuses?: readonly RemovedStatus[];
   onVisibleCountChange?: (count: number) => void;
 }) {
   const surface: Surface = "projects-list";
@@ -163,6 +170,8 @@ export function ProjectsViewsSurface({
         workspaceId,
         tasksByProject,
         risksByProject,
+        classificationProjects,
+        translate: (en, es) => localize(locale, en, es),
         onUpdateProject,
         onArchiveProject,
         onOpenProject,
@@ -174,6 +183,8 @@ export function ProjectsViewsSurface({
       workspaceId,
       tasksByProject,
       risksByProject,
+      classificationProjects,
+      locale,
       onUpdateProject,
       onArchiveProject,
       onOpenProject,
@@ -222,11 +233,16 @@ export function ProjectsViewsSurface({
     active.layout === "table" ? { ...active, layout: "list" } : active;
 
   const applied = useMemo(
-    () => applyView(projects, adapter, listView, { userId: actorId }),
-    [projects, adapter, listView, actorId],
+    () => applyView(projects, adapter, listView, { userId: actorId, includeRemovedStatuses }),
+    [projects, adapter, listView, actorId, includeRemovedStatuses],
   );
-  const requestsDeleted = viewRequestsDeletedProjects(listView.filters);
-  useEffect(() => { onDeletedViewChange?.(requestsDeleted); }, [requestsDeleted, onDeletedViewChange]);
+  const requested = useMemo(() => requestedRemovedStatuses(active.filters), [active.filters]);
+  const classificationFields = projectClassificationVisibleFields(listView.columns);
+  const classificationLabels = new Map(classificationFields.map((field) => [
+    field, new Map(adapter.columns.find((col) => col.id === field)?.options?.().map((option) => [option.id, option.label]) || []),
+  ]));
+  const renderGroups = isClassificationField(listView.groupBy);
+  useEffect(() => { onRemovedViewChange?.(requested); }, [requested, onRemovedViewChange]);
   useEffect(() => { onVisibleCountChange?.(applied.rows.length); }, [applied.rows.length, onVisibleCountChange]);
 
   const selected = useMemo(() => new Set(selectedIds || []), [selectedIds]);
@@ -411,7 +427,10 @@ export function ProjectsViewsSurface({
               )}
             </div>
           ) : (
-            applied.rows.map((project) => {
+            (renderGroups ? applied.groups : [{ key: "all", label: "", rows: applied.rows }]).map((group) => (
+              <div key={group.key}>
+                {group.label && <h3 className="do-project-classification-heading">{group.label} <small>{group.rows.length}</small></h3>}
+                {group.rows.map((project) => {
               const id = String(project.id);
               const name = projectTitle(project);
               const projectTasks = tasksByProject.get(id) || [];
@@ -462,6 +481,13 @@ export function ProjectsViewsSurface({
                         {name}
                       </button>
                       <small>{projectMetaLine(project)}</small>
+                      {classificationFields.length > 0 && <span className="do-project-classification-chips">
+                        {classificationFields.map((field) => {
+                          const label = adapter.columns.find((column) => column.id === field)?.label;
+                          const value = classificationLabels.get(field)?.get(classificationKey(project, field));
+                          return value && <span key={field} title={`${label}: ${value}`} aria-label={`${label}: ${value}`}>{value}</span>;
+                        })}
+                      </span>}
                     </span>
                   </div>
                   <span className="do-projects-asana-pill">
@@ -529,7 +555,9 @@ export function ProjectsViewsSurface({
                   </div>
                 </article>
               );
-            })
+                })}
+              </div>
+            ))
           )}
         </div>
       </div>

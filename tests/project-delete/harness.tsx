@@ -32,6 +32,7 @@ const initial: Row[] = [
     userId: "me",
   },
   { id: "completed", title: "Completed project", status: "completed", workspaceId: "fixture", userId: "me" },
+  { id: "archived", title: "Archived project", status: "archived", workspaceId: "fixture", userId: "me" },
 ];
 const noop = () => {};
 const tasks: [] = [],

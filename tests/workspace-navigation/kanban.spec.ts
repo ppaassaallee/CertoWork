@@ -36,3 +36,59 @@ test("My Work offers the same compact board in Spanish without indenting standal
   await page.getByRole("button", { name: "Lista", exact: true }).click();
   await expect(page.getByTestId("kanban-board")).toHaveCount(0);
 });
+
+test("My Work keeps the project and its Epic visible when grouped by project type in Spanish", async ({ page }) => {
+  await page.route(/\/src\/lib\/views\/storage\.ts(?:\?|$)/, (route) =>
+    route.fulfill({ contentType: "application/javascript", body: `
+      export async function listViews() { return []; }
+      export async function createView(value) { return { ...value, id: "fixture-view", isDefault: false }; }
+      export async function updateView(id, patch) { return { ...patch, id }; }
+      export function nextPersonalViewName() { return "Mi vista"; }
+      export async function persistDefaultCopy(value) { return createView(value); }
+      export function getLastUsedViewId() { return null; }
+      export async function setLastUsedView() {}
+    ` }),
+  );
+  await page.goto(`${fixture}?my-work&es`);
+  await page.getByTestId("views-group").click();
+  const editor = page.getByTestId("views-customizer");
+  await editor.getByRole("combobox").selectOption({ label: "Tipo de proyecto" });
+  await editor.getByRole("button", { name: "Aplicar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Entrega a clientes" })).toBeVisible();
+  const project = page.getByTestId("my-work-project-section").filter({ hasText: "Sample project" });
+  await expect(project).toContainText("New customer portal");
+  await expect(page.getByRole("heading", { name: "Sin proyecto" })).toHaveCount(0);
+});
+
+test("My Work keeps one Inbox and reveals archived projects and removed items only on request", async ({ page }) => {
+  await page.route(/\/src\/lib\/views\/storage\.ts(?:\?|$)/, (route) =>
+    route.fulfill({ contentType: "application/javascript", body: `
+      export async function listViews() { return []; }
+      export async function createView(value) { return { ...value, id: "fixture-view", isDefault: false }; }
+      export async function updateView(id, patch) { return { ...patch, id }; }
+      export function nextPersonalViewName() { return "My view"; }
+      export async function persistDefaultCopy(value) { return createView(value); }
+      export function getLastUsedViewId() { return null; }
+      export async function setLastUsedView() {}
+    ` }),
+  );
+  await page.goto(`${fixture}?my-work&history`);
+  await expect(page.getByText("Archived epic", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Deleted feature", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Open item in retired project", { exact: true })).toHaveCount(0);
+  const inbox = page.getByTestId("my-work-project-section").filter({ hasText: "No project (Inbox)" });
+  await expect(inbox).toHaveCount(1);
+  await expect(inbox).toContainText("Loose item one");
+  await expect(inbox).toContainText("Loose item two");
+  await page.getByRole("button", { name: "Show archived projects", exact: true }).click();
+  await expect(page.getByText("Open item in retired project", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Hide archived projects", exact: true }).click();
+  await expect(page.getByText("Open item in retired project", { exact: true })).toHaveCount(0);
+  await page.getByTestId("views-filter").click();
+  const editor = page.getByTestId("views-customizer");
+  await editor.getByRole("combobox", { name: "Field" }).selectOption("status");
+  await editor.getByRole("combobox", { name: "Value" }).selectOption("deleted");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByText("Deleted feature", { exact: true })).toBeVisible();
+  await expect(page.getByText("Archived epic", { exact: true })).toHaveCount(0);
+});

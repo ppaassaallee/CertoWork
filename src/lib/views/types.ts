@@ -1,4 +1,5 @@
 import type { ColumnType, RecordValue } from "../tables/types";
+import type { RemovedStatus } from "../itemRemoval";
 
 export const SAVED_VIEWS = "saved_views";
 
@@ -103,6 +104,8 @@ export type ApplyContext = {
    */
   memberIds?: string[];
   now?: Date;
+  /** Explicit lifecycle choices made by the portfolio's outer status filter. */
+  includeRemovedStatuses?: readonly RemovedStatus[];
 };
 
 export type ApplyGroup<Row> = {
