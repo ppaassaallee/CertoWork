@@ -19,6 +19,7 @@ export type ProjectsRouteProps = {
   onNewProject?: () => void;
   onUpdateProject: (...args: any[]) => any;
   onArchiveProject: (...args: any[]) => any;
+  onArchiveProjects?: (projects: Array<Record<string, unknown> & { id: string }>) => Promise<void> | void;
   onDeleteProject?: (...args: any[]) => any;
   onRestoreProject: (...args: any[]) => any;
   onPermanentlyDeleteProject: (...args: any[]) => any;

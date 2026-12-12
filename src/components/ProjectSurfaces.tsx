@@ -237,6 +237,7 @@ type SharedProjectActions = {
     patch: ProjectPatch,
   ) => Promise<void> | void;
   onArchiveProject: (project: any) => Promise<void> | void;
+  onArchiveProjects?: (projects: Array<Record<string, unknown> & { id: string }>) => Promise<void> | void;
   onOpenProject: (project: any) => void;
   onDeleteProject?: (project: any) => Promise<void> | void;
   onRestoreProject?: (project: any) => Promise<void> | void;
@@ -5404,6 +5405,7 @@ function ProjectCommandCenterInner({
   onUpdateProject,
   onArchiveProject,
   onDeleteProject: _onDeleteProject,
+  onArchiveProjects,
   onRestoreProject,
   onPermanentlyDeleteProject,
   onPermanentlyDeleteProjects,
@@ -6658,7 +6660,9 @@ function ProjectCommandCenterInner({
                   <button
                     disabled={bulkBusy}
                     onClick={() =>
-                      void runBulkProjectAction("Status", () =>
+                      bulkStatus === "archived" && onArchiveProjects
+                        ? void onArchiveProjects(selectedProjects)
+                        : void runBulkProjectAction("Status", () =>
                         selectedProjectIds.map((id) =>
                           onUpdateProject(id, { status: bulkStatus }),
                         ),
@@ -6918,7 +6922,7 @@ function ProjectCommandCenterInner({
                       className="do-command-bulk-danger"
                       disabled={bulkBusy}
                       onClick={() =>
-                        void runBulkProjectAction("Archive", () =>
+                        onArchiveProjects ? void onArchiveProjects(selectedProjects) : void runBulkProjectAction("Archive", () =>
                           selectedProjectIds.map((id) => {
                             const project = projects.find((item) => item.id === id);
                             return project ? onArchiveProject(project) : Promise.resolve();

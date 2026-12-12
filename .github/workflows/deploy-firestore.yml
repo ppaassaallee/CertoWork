@@ -7,6 +7,7 @@ on:
       - firestore.rules
       - firestore.indexes.json
       - functions/src/teamWork.ts
+      - functions/src/projectLifecycle*.ts
       - firebase.json
       - .firebaserc
       - .github/workflows/deploy-firestore.yml
@@ -14,6 +15,10 @@ on:
     inputs:
       deploy_team_work:
         description: Also publish the Team Work callable (safe retry)
+        type: boolean
+        default: false
+      deploy_project_lifecycle:
+        description: Also publish the project lifecycle callable
         type: boolean
         default: false
 
@@ -32,29 +37,38 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Check whether Team Work needs backend deployment
-        id: team_work
+      - name: Check which callables need backend deployment
+        id: callables
         env:
           BEFORE_SHA: ${{ github.event.before }}
-          MANUAL: ${{ inputs.deploy_team_work }}
+          MANUAL_TEAM: ${{ inputs.deploy_team_work }}
+          MANUAL_LIFECYCLE: ${{ inputs.deploy_project_lifecycle }}
         run: |
-          required=false
-          authority_sha=$(git log --first-parent -1 --format=%H -- functions/src/teamWork.ts)
-          if [ "$MANUAL" = true ] || [ "$authority_sha" = "$GITHUB_SHA" ] || { [ -n "$BEFORE_SHA" ] && ! git diff --quiet "$BEFORE_SHA" HEAD -- functions/src/teamWork.ts; }; then
-            required=true
-          fi
-          echo "required=$required" >> "$GITHUB_OUTPUT"
-      - if: steps.team_work.outputs.required == 'true'
+          targets=()
+          add_if_changed() {
+            local manual="$1" target="$2"
+            shift 2
+            local authority_sha
+            authority_sha=$(git log --first-parent -1 --format=%H -- "$@")
+            if [ "$manual" = true ] || [ "$authority_sha" = "$GITHUB_SHA" ] || { [ -n "$BEFORE_SHA" ] && ! git diff --quiet "$BEFORE_SHA" HEAD -- "$@"; }; then
+              targets+=("functions:daily-plan:$target")
+            fi
+          }
+          add_if_changed "$MANUAL_TEAM" teamWorkCommand functions/src/teamWork.ts
+          add_if_changed "$MANUAL_LIFECYCLE" projectLifecycleCommand 'functions/src/projectLifecycle*.ts'
+          echo "targets=$(IFS=,; echo "${targets[*]}")" >> "$GITHUB_OUTPUT"
+      - if: steps.callables.outputs.targets != ''
         run: npm ci --prefix functions && npm run build --prefix functions
-      - name: Publish Team Work callable before closing old write paths
-        if: steps.team_work.outputs.required == 'true'
+      - name: Publish callables before applying Firestore rules
+        if: steps.callables.outputs.targets != ''
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          CALLABLES: ${{ steps.callables.outputs.targets }}
         run: |
           test -n "$FIREBASE_SERVICE_ACCOUNT"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/team-work-deployer.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/team-work-deployer.json"
-          npx --yes firebase-tools@14.27.0 deploy --only functions:daily-plan:teamWorkCommand --project gen-lang-client-0277783597 --non-interactive
+          npx --yes firebase-tools@14.27.0 deploy --only "$CALLABLES" --project gen-lang-client-0277783597 --non-interactive
       - name: Deploy rules and indexes
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
