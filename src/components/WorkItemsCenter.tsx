@@ -1,4 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, Fragment, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, Fragment, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { indexKanbanHierarchy } from "../lib/kanbanHierarchy";
+import "./kanbanCards.css";
 import { createPortal } from "react-dom";
 import { DragDropContext, Draggable, Droppable, type DragStart, type DropResult } from "@hello-pangea/dnd";
 import {
@@ -1598,6 +1600,13 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
   );
   const baseProjectId = projectFilter !== "all" && projectFilter !== "no_project" ? projectFilter : activeProject?.id || "";
   const parentPool = hierarchyTasks?.length ? hierarchyTasks : tasks;
+  const boardHierarchy = useMemo(
+    () => mode === "kanban" ? indexKanbanHierarchy(parentPool, workspaceId) : null,
+    [mode, parentPool, workspaceId],
+  );
+  const boardCardPrefix = useId();
+  const [expandedBoardCards, setExpandedBoardCards] = useState<Set<string>>(() => new Set());
+  useEffect(() => setExpandedBoardCards(new Set()), [workspaceId, surface]);
   const treeScope = `${workspaceId || "local"}:${surface}`;
   const sectionOrderScope = workspaceId || "local";
   useEffect(() => {
@@ -3594,6 +3603,24 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
 
   const renderBoardCard = (item: any) => {
     const kind = workItemKind(item);
+    const KindIcon = WORK_ITEM_TYPE_ICONS[kind];
+    const expanded = expandedBoardCards.has(item.id);
+    const previewId = `${boardCardPrefix}-${encodeURIComponent(item.id)}`;
+    const ancestors = boardHierarchy?.ancestors(item) || [];
+    const parent = ancestors[ancestors.length - 1];
+    const children = boardHierarchy?.children(item) || [];
+    const itemDescription = typeof item.description === "string" ? item.description.trim() : "";
+    const definition = typeof item.definitionOfDone === "string" ? item.definitionOfDone.trim() : "";
+    const previewText = itemDescription || definition;
+    const previewLabel = expanded ? tr("Collapse", "Contraer") : tr("Expand", "Expandir");
+    const relatedItem = (related: typeof item) => (
+      <li key={related.id}>
+        <button onClick={() => onSelectItem(related.id)} onMouseDown={retainFocusForOpen} type="button">
+          <small>{workItemTypeLabel(workItemKind(related), locale)}</small>
+          <span>{title(related)}</span>
+        </button>
+      </li>
+    );
     const due = dateInputValue(item.dueDate || item.targetDate);
     const isDone = canonicalStatus(item) === "done";
     const priority = priorityValue(effectivePriority(item, parentPool));
@@ -3612,7 +3639,7 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
       <article className={`do-kanban-card is-compact is-${kind} is-p${priority === "N/A" ? "none" : priority} ${isDone ? "is-done" : ""} ${selectedItemId === item.id ? "is-selected" : ""} ${bouncingId === item.id ? "is-wip-bounce" : ""} ${agentRuns.some((r) => r.findingLabel) ? "is-agent-signal" : ""}`} data-testid="kanban-card" key={item.id}>
         <span className={`do-kanban-priority-stripe is-${priority === "N/A" ? "none" : priority}`} />
         <div className="do-kanban-card-idrow">
-          <span className={`do-kanban-type-tile is-${kind}`} aria-hidden="true" />
+          <span className={`do-kanban-kind is-${kind}`}><KindIcon size={12} aria-hidden="true" />{workItemTypeLabel(kind, locale)}</span>
           <code className="do-kanban-item-id" title={String(item.key || item.id || "")}>
             {workItemChipLabel(item)}
           </code>
@@ -3631,22 +3658,35 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
           >
             <i /><i /><i />
           </span>
+          <button
+            aria-controls={previewId}
+            aria-expanded={expanded}
+            aria-label={`${previewLabel}: ${title(item)}`}
+            className="do-kanban-expand"
+            onClick={() => setExpandedBoardCards(current => {
+              const next = new Set(current);
+              if (next.has(item.id)) next.delete(item.id);
+              else next.add(item.id);
+              return next;
+            })}
+            onPointerDown={stopCardDrag}
+            title={previewLabel}
+            type="button"
+          >{expanded ? <Minus size={15} aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}</button>
         </div>
         <div className="do-kanban-card-head">
           <span onPointerDown={stopCardDrag}>{renderBulkSelect(item)}</span>
           <button className="do-kanban-card-title" onClick={() => onSelectItem(item.id)} onMouseDown={retainFocusForOpen} type="button">
             <strong>{title(item)}</strong>
           </button>
-          {renderDeleteButton(item)}
         </div>
-        {checks.total > 0 && (
-          <div className="do-kanban-card-meta" onPointerDown={stopCardDrag}>
-            <span className="do-kanban-progress" title="Checklist">
-              <i style={{ width: `${checks.percent}%` }} />
-              <em>{checks.done}/{checks.total}</em>
-            </span>
-          </div>
-        )}
+        {parent ? <div className="do-kanban-parent-trail" title={title(parent)}>
+          <CornerDownRight size={12} aria-hidden="true" />
+          <span>{workItemTypeLabel(workItemKind(parent), locale)} · {title(parent)}</span>
+        </div> : children.length > 0 && <div className="do-kanban-parent-trail">
+          <GitBranch size={12} aria-hidden="true" />
+          <span>{children.length} {children.length === 1 ? tr("child item", "ítem hijo") : tr("child items", "ítems hijos")}</span>
+        </div>}
         <div className="do-kanban-card-foot" onPointerDown={stopCardDrag}>
           <span className={`do-kanban-live-wrap ${live ? "is-live" : ""}`}>
             <i className="do-kanban-live-dot" data-testid="kanban-live-dot" />
@@ -3684,36 +3724,56 @@ export const WorkItemsCenter = memo(function WorkItemsCenter({
               }
             />
           </span>
-          {agentRuns.map((run) => (
-            <AgentActivityChip
-              key={run.id}
-              run={run}
-              variant={run.findingLabel ? "signal" : "pink"}
-            />
-          ))}
-          {allowedParentKinds(kind).length > 0 && (
-            <button
-              aria-label={`Assign parent for ${title(item)}`}
-              className={`do-kanban-parent ${parentId(item) ? "is-on" : ""}`}
-              data-testid="kanban-assign-parent"
-              onClick={() => {
-                onSelectItem(item.id);
-                setParentSearch("");
-                window.setTimeout(() => {
-                  document.querySelector<HTMLElement>('[data-testid="item-parent-field"] input')?.focus();
-                }, 0);
-              }}
-              title={parentId(item) ? `Parent: ${title(findPoolItem(parentId(item)) || { title: "set" })}` : "Assign parent"}
-              type="button"
-            >
-              <GitBranch size={13} />
-            </button>
-          )}
           <label className={`do-kanban-card-due${due ? "" : " is-empty"}`}>
             <Calendar size={12} aria-hidden="true" />
             <time>{dueText || tr("Date", "Fecha")}</time>
             <input aria-label={`${tr("Due date for", "Fecha de entrega de")} ${title(item)}`} defaultValue={due} onBlur={(event) => commitTaskPatch(item, dueDateTimingPatch(event.target.value || null))} type="date" />
           </label>
+        </div>
+        <div className="do-kanban-preview" hidden={!expanded} id={previewId} onPointerDown={stopCardDrag}>
+          {expanded && <>
+            <div className="do-kanban-preview-section">
+              <strong>{tr("Summary", "Resumen")}</strong>
+              <p>{previewText ? previewText.length > 420 ? `${previewText.slice(0, 420).trimEnd()}…` : previewText : tr("No description yet.", "Todavía no hay descripción.")}</p>
+            </div>
+            {ancestors.length > 0 && <div className="do-kanban-preview-section">
+              <strong>{tr("Hierarchy", "Jerarquía")}</strong>
+              <ol className="do-kanban-lineage">{ancestors.map(relatedItem)}</ol>
+            </div>}
+            {children.length > 0 && <div className="do-kanban-preview-section">
+              <strong>{tr("Child items", "Ítems hijos")} · {children.length}</strong>
+              <ul className="do-kanban-lineage is-children">{children.slice(0, 5).map(relatedItem)}</ul>
+              {children.length > 5 && <button className="do-kanban-preview-more" onClick={() => onSelectItem(item.id)} type="button">{tr("View all in item details", "Ver todos en el detalle")}</button>}
+            </div>}
+            {checks.total > 0 && <span className="do-kanban-progress" title={tr("Checklist", "Lista de verificación")}>
+              <i style={{ width: `${checks.percent}%` }} />
+              <em>{checks.done}/{checks.total}</em>
+            </span>}
+            <div className="do-kanban-card-foot do-kanban-preview-actions">
+              {agentRuns.map((run) => (
+                <AgentActivityChip key={run.id} run={run} variant={run.findingLabel ? "signal" : "pink"} />
+              ))}
+              {allowedParentKinds(kind).length > 0 && (
+                <button
+                  aria-label={`${tr("Assign parent for", "Asignar padre a")} ${title(item)}`}
+                  className={`do-kanban-parent ${parentId(item) ? "is-on" : ""}`}
+                  data-testid="kanban-assign-parent"
+                  onClick={() => {
+                    onSelectItem(item.id);
+                    setParentSearch("");
+                    window.setTimeout(() => {
+                      document.querySelector<HTMLElement>('[data-testid="item-parent-field"] input')?.focus();
+                    }, 0);
+                  }}
+                  title={parent ? `${tr("Parent", "Padre")}: ${title(parent)}` : tr("Assign parent", "Asignar padre")}
+                  type="button"
+                >
+                  <GitBranch size={13} />
+                </button>
+              )}
+              {renderDeleteButton(item)}
+            </div>
+          </>}
         </div>
       </article>
     );
