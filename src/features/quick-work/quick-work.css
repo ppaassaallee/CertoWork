@@ -1,0 +1,23 @@
+.qw-page { padding: clamp(14px, 2vw, 28px); max-width: 980px; margin-inline: auto; }
+.qw-page h1, .qw-page h2 { margin: 0; }
+.qw-page h2 { font-size: 1rem; }
+.qw-page header p, .qw-hint { color: var(--text-muted, #596477); margin: 5px 0 12px; }
+.qw-capture, .qw-upcoming { background: var(--surface-1, #fff); border: 1px solid var(--border-subtle, #dfe4ed); padding: 14px; border-radius: 12px; margin: 14px 0; }
+.qw-form-head, .qw-fields, .qw-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.qw-form-head { justify-content: space-between; margin-bottom: 10px; }
+.qw-fields > input { flex: 1 1 175px; }
+.qw-fields > select { max-width: 100%; }
+.qw-fields :is(select, input) { font: inherit; color: inherit; min-width: 0; border: 1px solid var(--border-subtle, #dfe4ed); border-radius: 7px; background: transparent; padding: 7px; }
+.qw-fields label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.qw-filters button { background: transparent; color: inherit; cursor: pointer; border: 1px solid var(--border-subtle, #dfe4ed); border-radius: 999px; padding: 7px 11px; }
+.qw-filters button[aria-pressed="true"] { background: #e8edfd; color: #233eb0; border-color: #c4cef8; font-weight: 650; }
+.qw-list { list-style: none; padding: 0; margin: 10px 0; }
+.qw-list li { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--border-subtle, #dfe4ed); }
+.qw-title { min-width: 0; }
+.qw-title > button { border: none; padding: 4px 0; background: transparent; color: inherit; font: inherit; font-weight: 650; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.qw-title > button:hover { text-decoration: underline; }
+.qw-title > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.qw-title span { padding: 2px 6px; border-radius: 5px; background: #edf0f6; color: #3c4960; font-size: .75rem; }
+.qw-title .is-late, .qw-error { color: #a4282b; }
+.qw-upcoming summary { cursor: pointer; font-weight: 650; }
+.qw-page :is(button, summary, select, input):focus-visible { outline: 2px solid #2642bf; outline-offset: 2px; }

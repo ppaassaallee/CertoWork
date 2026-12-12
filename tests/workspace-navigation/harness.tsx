@@ -9,11 +9,14 @@ import { ApprovalsPage } from "../../src/features/approvals/ApprovalsPage";
 import { ProjectPageHeader } from "../../src/features/projects/chrome/ProjectPageChrome";
 import { PhoneAppChrome } from "../../src/mobile/PhoneAppChrome";
 import { MobileChromeProvider } from "../../src/mobile/MobileChromeContext";
-import { resolveDelivereeLens } from "../../src/lib/delivereeRoutes";
+import { resolveDelivereeLens, showsWorkspaceItemDialog } from "../../src/lib/delivereeRoutes";
 import { activeWorkspaceDestination, usesPhoneHomeLayout } from "../../src/lib/workspaceNavigation";
 import { setLocale } from "../../src/lib/i18n";
 import { WorkFocusView } from "../../src/features/work-focus/WorkFocus";
 import { nextFocusIds } from "../../src/features/work-focus/model";
+import type { FocusItem } from "../../src/features/work-focus/model";
+import { QuickWork } from "../../src/features/quick-work/QuickWork";
+import { ItemModal } from "../../src/features/items/ItemModal";
 import "../../src/index.css";
 import "../../src/mobile/ui/mobile-ui.css";
 import "../../src/mobile/phone-shell.css";
@@ -43,10 +46,18 @@ function Fixture() {
   const [sent, setSent] = useState("");
   const [view, setView] = useState("active");
   const [focusIds, setFocusIds] = useState<string[]>([]);
+  const [openDetail, setOpenDetail] = useState("");
+  const [quickItems, setQuickItems] = useState<FocusItem[]>([
+    { id:"call", title:"Return a call", workspaceId:"w", estimateHours:2/60 },
+    { id:"pickup", title:"Pick up the parcel", workspaceId:"w", gtdContext:"@errands" },
+    { id:"renew", title:"Renew the pass", workspaceId:"w", quickActionKind:"reminder", dueDate:"2099-01-01" },
+    { id:"vendor", title:"Check vendor reply", workspaceId:"w" },
+  ]);
   const phone = matchMedia("(max-width: 760px)").matches;
   const usePhone = phone && usesPhoneHomeLayout(pathname, search);
   const allowRun = new URLSearchParams(location.search).get("role") === "run-fixture";
   const active = activeWorkspaceDestination(lens, search, { runAllowed: allowRun });
+  const detail = [...quickItems, ...focusItems].find(item => item.id === openDetail);
   return (
     <div className={`do-shell ${phone ? "is-mobile-core" : ""} ${usePhone ? "is-phone-shell" : ""}`}>
       <aside className={`do-sidebar ${navOpen ? "is-open" : ""}`} id="workspace-sidebar">
@@ -79,11 +90,24 @@ function Fixture() {
             {phone && <button type="button" onClick={() => setNavOpen(true)}>Open navigation</button>}
             <span>Northwind Studio · {active || "Workspace"}</span>
           </header>
-          {lens.kind === "my-work" && lens.section === "focus" && allowRun ? (
+          {lens.kind === "my-work" && lens.section === "quick" ? (
+            <div className="do-my-work-shell"><div className="do-work-focus-content">
+              <QuickWork workspaceId="w" items={quickItems} tags={[]} onOpen={setOpenDetail}
+                onCreate={async (title, patch) => {
+                  const id = `quick-${quickItems.length}`;
+                  setQuickItems(items => [...items, { id, title, workspaceId:"w", ...patch }]);
+                  return id;
+                }}
+                onUpdate={async (id, patch) => setQuickItems(items => items.map(item => item.id === id ? { ...item, ...patch } : item))} />
+            </div></div>
+          ) : lens.kind === "my-work" && lens.section === "focus" && allowRun ? (
             <div className="do-my-work-shell">
               <div className="do-work-focus-content">
                 <WorkFocusView workspaceId="w" items={focusItems} mine={focusItems.slice(2, 3)}
-                  projects={[{ id: "platform", title: "Release" }]} onOpenItem={setSent}
+                  projects={[{ id: "platform", title: "Release" }]} onOpenItem={id => {
+                    setSent(id);
+                    if (new URLSearchParams(location.search).has("detail")) setOpenDetail(id);
+                  }}
                   focus={{ ids: focusIds, loading: false, failed: false, save: async (id, add) => {
                     const next = nextFocusIds(focusIds, id, add);
                     if (next === null) return false;
@@ -137,6 +161,9 @@ function Fixture() {
             ]} label="Saved views" />
           ) : <h1>{lens.kind === "certo-run" && !allowRun ? "Module unavailable" : `Route fixture: ${pathname}`}</h1>}
           <output data-testid="sent-reply">{sent}</output>
+          {detail && showsWorkspaceItemDialog(lens, { home:false, focusAllowed:allowRun, history:false, workspaceItem:detail.workspaceId === "w" }) &&
+            <ItemModal item={detail} projects={[]} tasks={[...quickItems, ...focusItems]} tags={[]} workspaceMembers={[]} sprints={[]}
+              layout="panel" onClose={() => setOpenDetail("")} parentEditor={<span />} onArchive={none} onChangeType={none} onUpdateTask={none} />}
         </main>
       )}
     </div>

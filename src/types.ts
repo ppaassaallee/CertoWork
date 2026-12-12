@@ -327,6 +327,7 @@ export interface Task {
   isMilestone?: boolean;
 
   // New metadata fields
+  quickActionKind?: "two-minutes" | "errand" | "reminder";
   gtdContext?: 'office' | 'home' | 'computer' | 'phone' | 'meeting' | 'deep_work' | 'anywhere' | 'errands' | 'custom' | string | null;
   timeSector?: 'today' | 'this_week' | 'next_week' | 'this_month' | 'next_month' | 'later' | 'someday' | string | null;
   tags?: string[];
