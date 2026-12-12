@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createMemoryMcpRepo, executeTool, handleMcpHttp, issueToken } from "../worker/mcp/remoteCore.js";
 import { cachedWorkSnapshot } from "../worker/mcp/remoteRepo.js";
+import { createRequire } from "node:module";
+const { removeDeletedTag } = createRequire(import.meta.url)("../functions/src/tasks/tagDeletionCleanup.ts") as typeof import("../functions/src/tasks/tagDeletionCleanup");
 
 const now = Date.parse("2026-12-12T12:00:00Z");
 function fixture() {
@@ -69,9 +71,44 @@ test("tag migration previews known dangling IDs and preserves valid tags and the
   assert.deepEqual(repo.state.items[0].tags, ["Launch"]);
   assert.deepEqual(repo.state.items[1].tagIds, ["gone-id"]);
   const trigger = readFileSync("functions/src/tasks/onTagDeleted.ts", "utf8");
-  assert.match(trigger, /workspaceId.+==.+workspaceId/);
-  assert.match(trigger, /FieldValue\.arrayRemove\(tagId\)/);
+  assert.match(trigger, /FieldValue\.arrayRemove\(id\)/);
   assert.match(trigger, /onDocumentDeleted\(/);
+});
+
+test("the deletion trigger's cleanup reads only its workspace and retries safely", async () => {
+  const selected = [];
+  const patches = [];
+  let updateError = true;
+  const fakeDb = {
+    bulkWriter() {
+      return {
+        async flush() {},
+        async close() {},
+        async update(ref: string, patch: object) {
+          if (updateError) throw Object.assign(new Error("unavailable"), { code: 14 });
+          patches.push([ref, patch]);
+        },
+      };
+    },
+    collection(name: string) {
+      assert.equal(name, "tasks");
+      return { where(field: string, op: string, workspace: string) {
+        assert.deepEqual([field, op, workspace], ["workspaceId", "==", "w"]);
+        return { where(field: string, op: string, id: string) {
+          assert.deepEqual([op, id], ["array-contains", "gone"]);
+          selected.push(field);
+          return { async *stream() { if (field === "tagIds") yield { ref: "task-a" }; } };
+        } };
+      } };
+    },
+  };
+  const remove = () => removeDeletedTag(fakeDb as unknown as Parameters<typeof removeDeletedTag>[0], "w", "gone", id => ({ remove: id }));
+  await assert.rejects(remove(), /retry the event/);
+  updateError = false;
+  selected.length = 0;
+  await remove();
+  assert.deepEqual(selected, ["tagIds", "categoryIds", "tags", "labels"]);
+  assert.deepEqual(patches, [["task-a", { tagIds: { remove: "gone" } }]]);
 });
 
 test("delete preview reports children and bulk delete includes selected child instead of requiring cascade", async () => {
