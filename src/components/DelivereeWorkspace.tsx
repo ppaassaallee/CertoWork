@@ -11619,10 +11619,13 @@ export function DelivereeWorkspace() {
           sessionKey={startWorkSessionKey}
           scopeLabel={activeStartWork.label || (activeStartWork.projectId ? tr("Project", "Proyecto") : tr("My Work", "Mi trabajo"))}
           items={tasks.filter(isInFocusScope)}
+          hierarchyItems={tasks.filter(item => item.workspaceId === activeStartWork.workspaceId && !isCertoRunItem(item))}
+          projects={projects.filter(project => project.workspaceId === activeStartWork.workspaceId)}
           events={calendarEventsForAi}
           calendarConnected={startWorkCalendarAccounts.length > 0}
           request={requestFocusSuggestion}
           onApply={applyFocusChange}
+          onOpenItem={id => { setStartWorkScope(null); openWorkOrRecord(id); }}
           onClose={() => setStartWorkScope(null)}
         />
       </Suspense>}
