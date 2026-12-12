@@ -96,7 +96,23 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
 { "name": "list_workspaces", "arguments": {} }
 ```
 
-`list_items` no depende de "asignado a mí". Filtros en AND: `type` (`epic|feature|pbi|story|task|subtask|bug|issue`), `parent_id`, `sin_padre`, `project_id`, `status` (incluye `done` y `cancelled`), `assignee`, `client`, `delivery`, `tag` o `tags`, `priority`, `due_before`, `due_after`, `vencidos`, `texto`, `incluir_completados`, `fields`, `cursor`, `limit` (máximo 100). Done y Cancelled quedan afuera salvo `incluir_completados: true` o un `status` explícito. La papelera no sale salvo `status: "deleted"`.
+`list_items` no depende de "asignado a mí". Filtros en AND: `type` (`epic|feature|pbi|story|task|subtask|bug|issue`), `parent_id`, `sin_padre`, `project_id`, `status` (incluye `done` y `cancelled`), `assignee`, `client`, `delivery`, `tag` o `tags`, `priority`, `due_before`, `due_after`, `vencidos`, `texto`, `incluir_completados`, `fields`, `cursor`, `limit` (máximo 250). Done y Cancelled quedan afuera salvo `incluir_completados: true` o un `status` explícito. La papelera no sale salvo `status: "deleted"`.
+
+### Limpieza en lotes y límites
+
+- Las páginas usan una lectura proyectada y una caché en memoria de cinco segundos por base, workspace y usuario; cada llamada sigue verificando el acceso, y las escrituras del mismo Worker invalidan la caché local. Otros procesos pueden tardar hasta cinco segundos en verse. `snapshot_limit_reached:true` advierte que la lectura alcanzó el cap de 2.000; no la trates como inventario completo. Los cursores no son una instantánea estable si editas durante la paginación.
+- `bulk_update` aplica todas las filas o ninguna por defecto. Con `continue_on_error:true`, valida todo y guarda las filas válidas juntas. Lee `applied`, `partial`, `succeeded_count`, `failed_count` y `results`. `validated_count` informa filas válidas en una operación que no escribió. `project_id:null` o `""` desvinculan el proyecto.
+- Los mutadores que anuncian `idempotency_key` aceptan un identificador estable del cliente. Reutiliza el mismo valor y el mismo contenido para reintentar; no generes otra llave después de una respuesta ambigua. Una llave pendiente bloquea la reejecución hasta reconciliarla; el registro tiene una retención prevista de siete días.
+- `delete_item` y `bulk_delete` aceptan `dry_run:true`, muestran `blocking_children` con ID, título y estado, y solo mueven a papelera. La cascada cuenta dentro del límite atómico de 200 ítems. `archive_project` y `delete_project` requieren un admin real y la confirmación de que no queda trabajo abierto; no eliminan permanentemente los ítems cerrados.
+- `cleanup_tag_references` es la migración repetible de referencias existentes. Por defecto simula y muestra hasta 200 cambios. Revisa los resultados y solo entonces usa `dry_run:false`, siguiendo `next_after_id`. No afecta etiquetas de texto ambiguas. El trigger `onTagDeleted` elimina referencias exactas al ID en el workspace al borrar una etiqueta.
+- `list_items` y `get_item` muestran `children_count`, `open_children_count`, y para Epic/Feature el progreso y `rollup_due_date` con la fecha más lejana del trabajo abierto. Una fecha manual conserva prioridad; el agregado se calcula al leer, sin reescribir fechas ni estados. `bulk_set_parent` actualiza el vínculo y el linaje en un lote. `set_hierarchy_policy` permite configurar `allow`, `warn` o `block` para nuevas PBIs/tareas creadas por MCP.
+- `list_workspaces` muestra el alcance real en `authorized_workspace_ids`, `permissions` y `token_scope`. Certo Run y Certo Work son ámbitos separados; usa un token Work para editar el backlog normal. `priority_code` ofrece una referencia común sin cambiar la forma original de `priority`. La asignación de Work admite correo, UID o ID de miembro del workspace.
+
+### Clientes HTTP y Cloudflare 1010
+
+Envía `Authorization: Bearer …`, `Content-Type: application/json`, `Accept: application/json, text/event-stream` y un `User-Agent` descriptivo de tu aplicación, por ejemplo `VanguardSync/1.0`. Usa el dominio personalizado `certo.work`. El 1010 se genera antes de que el Worker pueda validar el token; no equivale a un permiso insuficiente. Si persiste, comparte el Ray ID con el administrador de Cloudflare. La configuración del borde no se cambia en este PR. [Guía oficial de Cloudflare](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/).
+
+Para publicar, valida primero índices y TTL, y despliega el trigger `onTagDeleted` en la base configurada. La migración existente debe seguir siendo explícita: no se ejecuta al desplegar el Worker.
 
 ```json
 {

@@ -5,7 +5,7 @@ import {createCertoBridge,serveCertoStdio,CERTO_MCP_URL} from "../scripts/certo-
 const secret=`cw_mcp_${"test_fixture_only_".repeat(3)}`;
 const request=(id:number,method="initialize")=>JSON.stringify({jsonrpc:"2.0",id,method});
 
-test("stdio forwards JSON and SSE, retains negotiated version, never configures a UA or alternate endpoint",async()=>{
+test("stdio forwards JSON and SSE with a descriptive application identity and a fixed endpoint",async()=>{
   const calls:Array<{url:string;options:RequestInit}>=[];
   const bridge=createCertoBridge({env:{CERTO_MCP_TOKEN:secret},fetchImpl:async(url,options)=>{
     calls.push({url,options});
@@ -17,7 +17,7 @@ test("stdio forwards JSON and SSE, retains negotiated version, never configures 
   assert.equal(calls[0].url,CERTO_MCP_URL);assert.equal(calls[0].options.redirect,"manual");
   const headers=calls[1].options.headers as Record<string,string>;
   assert.equal(headers.authorization,`Bearer ${secret}`);assert.equal(headers["mcp-protocol-version"],"2025-06-18");assert.equal(headers["mcp-session-id"],"test-session");
-  assert.equal(Object.keys(headers).some(key=>key.toLowerCase()==="user-agent"),false);
+  assert.equal(headers["user-agent"],"CertoWork-MCP-stdio/1.0");
 });
 test("missing runtime credential makes no request and never searches credential files",async()=>{
   let calls=0;

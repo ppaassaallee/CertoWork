@@ -14,6 +14,7 @@ export const ITEM_FETCH_CAP = 2000;
 export const SOFT_DELETE_MS = 30 * 24 * 60 * 60 * 1000;
 export const ITEM_TYPES = ["epic", "feature", "pbi", "story", "task", "subtask", "bug", "issue"];
 export const BULK_LIMIT = 200;
+export const LIST_PAGE_LIMIT = 250;
 export const PRODUCT_PHASES = ["Explore", "Shape", "Build", "Beta", "Launch", "Grow"];
 export const PRIORITIES = ["1", "2", "3", "N/A"];
 export const ITEM_STATUSES = [
@@ -98,6 +99,7 @@ export function publicToken(record) {
     tokenPrefix: record.tokenPrefix,
     workspaceIds: record.workspaceIds || [],
     permission: record.permission,
+    tokenScope: hasRunDelegation(record) ? "certo_run" : "certo_work",
     runDelegation: record.runDelegation || null,
     ...(hasRunDelegation(record) ? {scopes:["read","write","propose"]} : {}),
     assign: Boolean(record.assign),
@@ -216,7 +218,7 @@ function resolvePriority(raw) {
   if (!value || value.length > 16) {
     throw new McpError("invalid_priority", "priority must be a short label or a number.", 400);
   }
-  return value;
+  return /^P[1-3]$/i.test(value) ? value.slice(1) : value;
 }
 
 function categoryGroup(row) {
@@ -254,6 +256,7 @@ function buildCatalog(categories, members) {
     seenPeople.add(id);
     people.push({
       id,
+      memberId: text(member.id),
       name: text(member.publicAlias || member.displayName || member.name || member.email) || id,
       email: text(member.email || member.emailLower),
     });
@@ -331,8 +334,11 @@ function resolveAssignee(token, catalog, args) {
   if (raw == null || text(raw) === "") return undefined;
   const key = text(raw).toLowerCase();
   const member = catalog.members.find(
-    (person) => person.id === text(raw) || person.name.toLowerCase() === key || person.email.toLowerCase() === key,
+    (person) => person.id === text(raw) || person.memberId === text(raw) || `${catalog.workspaceId}_${person.id}` === text(raw) || person.email.toLowerCase() === key,
   );
+  const byName = catalog.members.filter(person => person.name.toLowerCase() === key);
+  if (!member && byName.length > 1) throw new McpError("ambiguous_assignee", "More than one member has that name. Use a member ID or email.", 400);
+  if (!member && byName.length === 1) return byName[0];
   if (!member) {
     throw new McpError("unknown_assignee", "That person is not a member of this workspace.", 400);
   }
@@ -407,6 +413,12 @@ async function requireWorkspace(repo, token, workspaceId) {
   return id;
 }
 
+async function requireWorkspaceAdmin(repo, token, workspaceId) {
+  if (typeof repo.userCanManageWorkspace !== "function" || !await repo.userCanManageWorkspace(token.userId, workspaceId)) {
+    throw new McpError("workspace_admin_required", "The token owner must be a current workspace admin or owner.", 403);
+  }
+}
+
 function requireWrite(token) {
   if (token.permission !== "read-write") {
     throw new McpError("read_only", "This token is read-only.", 403);
@@ -465,9 +477,10 @@ async function loadCatalog(repo, workspaceId, userId) {
   const catalog = buildCatalog(loaded?.categories || [], loaded?.members || []);
   catalog.workspaceId = workspaceId;
   catalog.workspaceName = workspace?.name || workspaceId;
+  catalog.allCategoryIds = new Set((loaded?.categories || []).map(row => row.id));
   catalog.projects = (projects || [])
     .filter((row) => text(row.workspaceId || workspaceId) === workspaceId)
-    .map((row) => ({ id: row.id, name: text(row.name || row.title) || row.id }));
+    .map((row) => ({ id: row.id, name: text(row.name || row.title) || row.id, status: text(row.status) }));
   return catalog;
 }
 
@@ -556,12 +569,12 @@ function assertParentLink(childType, parent) {
 
 function memberName(catalog, assigneeId) {
   if (!assigneeId) return null;
-  return catalog.members.find((person) => person.id === assigneeId) || { id: assigneeId, name: assigneeId };
+  return catalog.members.find((person) => person.id === assigneeId || person.memberId === assigneeId || `${catalog.workspaceId}_${person.id}` === assigneeId) || { id: assigneeId, name: assigneeId };
 }
 
 function publicTags(item, catalog) {
-  const names = Array.isArray(item.tags) ? item.tags : [];
-  return names.map((name) => matchNamed(catalog.tags, name) || { id: "", name: String(name) });
+  const names = ["tags", "tagIds", "categoryIds"].flatMap(key => Array.isArray(item[key]) ? item[key] : []);
+  return [...new Map(names.map(name => matchNamed(catalog.tags, name)).filter(Boolean).map(tag => [tag.id || tag.name, tag])).values()];
 }
 
 function activityRows(item) {
@@ -599,11 +612,17 @@ function publicSummary(item, catalog) {
     due_date: dueIso(item.dueDate),
     start_date: dueIso(item.startDate),
     priority: item.priority ?? null,
+    priority_code: priorityCode(item.priority),
     external_id: item.externalId || null,
     deleted_at: dueIso(item.deletedAt),
     purge_after: dueIso(item.purgeAfter),
     updated_at: iso(item.updatedAt),
   };
+}
+
+function priorityCode(raw) {
+  const match = /^P?([1-4])$/i.exec(text(raw));
+  return match ? `P${match[1]}` : text(raw).toUpperCase() === "N/A" ? "N/A" : null;
 }
 
 function commentRows(item) {
@@ -655,7 +674,7 @@ function publicItem(item, catalog, items) {
   const parent = item.parentId ? items.find((row) => row.id === item.parentId) : null;
   const kids = childrenOf(items, item.id);
   return {
-    ...publicSummary(item, catalog),
+    ...workHierarchy(items).summary(item, catalog),
     description: item.description || "",
     created_at: iso(item.createdAt),
     chain: ancestorChain(item, items, catalog),
@@ -720,7 +739,7 @@ function tagHit(item, wanted) {
   return tags.includes(wanted) || ids.includes(wanted);
 }
 
-function matchesFilters(item, args, catalog, typeFilter, now) {
+function matchesFilters(item, args, catalog, typeFilter, now, rollupDue) {
   if (isDeleted(item) && arg(args, "status") !== "deleted") return false;
   const statusFilter = arg(args, "status").toLowerCase();
   const includeDone = args.incluir_completados === true || statusFilter === "done" || statusFilter === "cancelled";
@@ -730,7 +749,8 @@ function matchesFilters(item, args, catalog, typeFilter, now) {
   if (args.sin_padre === true && text(item.parentId)) return false;
   if (arg(args, "project_id") && text(item.projectId) !== arg(args, "project_id")) return false;
   if (statusFilter && text(item.status).toLowerCase() !== statusFilter) return false;
-  if (arg(args, "priority") && String(item.priority ?? "").toLowerCase() !== arg(args, "priority").toLowerCase()) return false;
+  if (arg(args, "priority") && String(item.priority ?? "").toLowerCase() !== arg(args, "priority").toLowerCase()
+      && (!priorityCode(item.priority) || priorityCode(item.priority) !== priorityCode(args.priority))) return false;
   if (arg(args, "client")) {
     const wanted = arg(args, "client").toLowerCase();
     const client = text(item.clientEntity || item.client).toLowerCase();
@@ -747,7 +767,7 @@ function matchesFilters(item, args, catalog, typeFilter, now) {
     if (!wanted.every((tag) => tagHit(item, tag))) return false;
   }
   if (args.vencidos === true) {
-    const due = dateKey(item.dueDate);
+    const due = dateKey(item.dueDate || rollupDue);
     const today = new Date(now).toISOString().slice(0, 10);
     if (!due || due >= today || isCompleted(item)) return false;
   }
@@ -759,7 +779,7 @@ function matchesFilters(item, args, catalog, typeFilter, now) {
       .filter(Boolean);
     if (!names.includes(wanted)) return false;
   }
-  const due = dateKey(item.dueDate);
+  const due = dateKey(item.dueDate || rollupDue);
   if (arg(args, "due_before") && (!due || due > dateKey(args.due_before))) return false;
   if (arg(args, "due_after") && (!due || due < dateKey(args.due_after))) return false;
   if (arg(args, "texto")) {
@@ -771,7 +791,7 @@ function matchesFilters(item, args, catalog, typeFilter, now) {
 }
 
 function page(rows, args) {
-  const limit = Math.min(Math.max(Number(args.limit) || 50, 1), 100);
+  const limit = Math.min(Math.max(Math.floor(Number(args.limit)) || 50, 1), LIST_PAGE_LIMIT);
   const sorted = [...rows].sort((left, right) => {
     const time = iso(right.updatedAt).localeCompare(iso(left.updatedAt));
     if (time) return time;
@@ -799,25 +819,72 @@ async function listWorkspaces(repo, token) {
     if (!workspace) continue;
     workspaces.push({ id: workspace.id, name: workspace.name || workspace.id });
   }
-  return { workspaces };
+  return {
+    workspaces,
+    authorized_workspace_ids: workspaces.map(workspace => workspace.id),
+    token_scope: hasRunDelegation(token) ? "certo_run" : "certo_work",
+    permissions: { read: true, write: token.permission === "read-write", assign: !hasRunDelegation(token) && token.assign === true,
+      delete: !hasRunDelegation(token) && tokenMayDelete(token), admin: !hasRunDelegation(token) && token.admin === true },
+  };
 }
 
 async function listItems(repo, token, args, now) {
   const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
   const [catalog, items] = await Promise.all([
     loadCatalog(repo, workspaceId, token.userId),
-    workspaceItems(repo, workspaceId),
+    typeof repo.listItemsCached === "function" ? repo.listItemsCached(workspaceId, token.userId).then(rows => rows.filter(item => text(item.workspaceId) === workspaceId && !text(item.runWorld))) : workspaceItems(repo, workspaceId),
   ]);
+  const hierarchy = workHierarchy(items);
   const typeFilter = arg(args, "type") ? resolveType(args.type) : "";
-  const filtered = items.filter((item) => matchesFilters(item, args, catalog, typeFilter, now));
+  const filtered = items.filter((item) => matchesFilters(item, args, catalog, typeFilter, now,
+    args.due_before || args.due_after || args.vencidos ? hierarchy.rollup(item) : null));
   const paged = page(filtered, args);
   const fields = requestedFields(args);
   return {
     workspace_id: workspaceId,
     workspace_name: catalog.workspaceName,
-    items: paged.slice.map((item) => pickFields(publicSummary(item, catalog), fields)),
+    items: paged.slice.map(item => pickFields(hierarchy.summary(item, catalog), fields)),
     next_cursor: paged.next_cursor,
+    ...(items.length >= ITEM_FETCH_CAP ? { snapshot_limit_reached: true } : {}),
   };
+}
+
+function workHierarchy(items) {
+  const byParent = new Map();
+  const datesById = new Map();
+  for (const item of items) if (item.parentId && !isDeleted(item)) {
+    const list = byParent.get(item.parentId) || [];
+    list.push(item);
+    byParent.set(item.parentId, list);
+  }
+  const rollup = item => {
+    if (!["epic", "feature"].includes(kindOf(item))) return null;
+    if (datesById.has(item.id)) return datesById.get(item.id);
+    const pending = (byParent.get(item.id) || []).filter(child => !isCompleted(child));
+    const seen = new Set([item.id]);
+    let latest = null;
+    while (pending.length) {
+      const child = pending.pop();
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      const due = dueIso(child.dueDate);
+      if (due && (!latest || due > latest)) latest = due;
+      for (const descendant of byParent.get(child.id) || []) if (!isCompleted(descendant)) pending.push(descendant);
+    }
+    datesById.set(item.id, latest);
+    return latest;
+  };
+  return { rollup, summary(item, catalog) {
+      const kids = byParent.get(item.id) || [];
+      const open = kids.filter(child => !isCompleted(child));
+      const summary = publicSummary(item, catalog);
+      if (["epic", "feature"].includes(kindOf(item))) {
+        summary.rollup_due_date = rollup(item);
+        summary.progress = { done: kids.length - open.length, total: kids.length, blocked: open.filter(child => child.status === "blocked").length };
+        summary.due_date ||= summary.rollup_due_date;
+      }
+      return { ...summary, children_count: kids.length, open_children_count: open.length };
+  } };
 }
 
 async function getItem(repo, token, args) {
@@ -914,7 +981,9 @@ function applyFieldPatch(item, token, catalog, args) {
   if (args.tags != null) {
     const tags = resolveTags(catalog, args.tags) || [];
     item.tags = tags.map((tag) => tag.name);
-    item.categoryIds = tags.map((tag) => tag.id).filter(Boolean);
+    item.tagIds = tags.map((tag) => tag.id).filter(Boolean);
+    const nonTagIds = new Set([...catalog.clients, ...catalog.deliveries].map(row => row.id));
+    item.categoryIds = [...new Set([...item.tagIds, ...(Array.isArray(item.categoryIds) ? item.categoryIds.filter(id => nonTagIds.has(id)) : [])])];
   }
   if (args.due_date != null) item.dueDate = resolveDue(args.due_date);
   if (args.start_date != null) item.startDate = resolveDue(args.start_date, "start_date");
@@ -928,12 +997,13 @@ function applyFieldPatch(item, token, catalog, args) {
   if (args.priority != null) item.priority = resolvePriority(args.priority);
   if (args.status != null) item.status = resolveStatus(args.status, item.status || "backlog");
   if (args.external_id != null) item.externalId = text(args.external_id) || null;
-  if (args.project != null || args.project_id != null) {
-    const raw = args.project_id != null ? args.project_id : args.project;
+  if (Object.hasOwn(args, "project_id") || Object.hasOwn(args, "project")) {
+    const raw = Object.hasOwn(args, "project_id") ? args.project_id : args.project;
     if (text(raw) === "") {
       item.projectId = null;
     } else {
       const project = requireNamed(catalog.projects, raw, "unknown_project", "Project");
+      if (["archived", "deleted"].includes(project.status) && item.projectId !== project.id) throw new McpError("project_inactive", "Restore the project before moving work into it.", 409);
       item.projectId = project.id;
     }
   }
@@ -1005,6 +1075,10 @@ async function createItem(repo, token, args, now, action = "create_item") {
     loadCatalog(repo, workspaceId, token.userId),
     parentId ? items.find(item => item.id === parentId) || requireItem(repo, workspaceId, parentId) : null,
   ]);
+  const policy = (await repo.getWorkspace(workspaceId))?.orphanPolicy;
+  const orphan = ["pbi", "task", "story"].includes(type) && kindOf(parent) !== "feature";
+  if (orphan && policy === "block") throw new McpError("feature_required", "This workspace requires a parent Feature for PBIs and tasks.", 409);
+  const warning = orphan && policy === "warn" ? { warnings: ["A parent Feature is recommended for this item."] } : {};
   if (parent) {
     assertNoCycle(items, "", parent.id);
     assertParentLink(type, parent);
@@ -1044,8 +1118,8 @@ async function createItem(repo, token, args, now, action = "create_item") {
   item.itemType = type;
   item.type = type;
   const saved = await persist(repo, token, {}, item, `Created ${type}`, action, now);
-  if (args.verbose !== true) return mutationSummary(saved, true);
-  return { created: true, item: publicItem(saved, catalog, [...items, saved]) };
+  if (args.verbose !== true) return { ...mutationSummary(saved, true), ...warning };
+  return { created: true, item: publicItem(saved, catalog, [...items, saved]), ...warning };
 }
 
 async function updateItem(repo, token, args, now) {
@@ -1228,7 +1302,10 @@ async function bulkUpdate(repo, token, args, now) {
   if (entries.length > BULK_LIMIT) {
     throw new McpError("bulk_too_large", `Bulk update accepts at most ${BULK_LIMIT} items.`, 400);
   }
+  const invalidRows = new Map();
+  const unique = new Set();
   const ids = entries.map((entry, index) => {
+    try {
     const canonical = text(entry?.item_id);
     const alias = text(entry?.id);
     const row = `items[${index}]`;
@@ -1241,22 +1318,27 @@ async function bulkUpdate(repo, token, args, now) {
         || /^__.*__$/.test(id) || new TextEncoder().encode(id).byteLength > 1500) {
       throw new McpError("invalid_item_id", `${row}: item_id is not a valid document ID.`, 400);
     }
-    return id;
+      if (unique.has(id)) throw new McpError("duplicate_item", "Each item_id can appear only once in a bulk update.", 400);
+      unique.add(id);
+      return id;
+    } catch (error) {
+      if (args.continue_on_error !== true || !(error instanceof McpError)) throw error;
+      invalidRows.set(index, { item_id: text(entry?.item_id || entry?.id) || null, ok: false, index, code: error.code, message: error.message });
+      return null;
+    }
   });
-  if (new Set(ids).size !== ids.length) {
-    throw new McpError("duplicate_item", "Each item_id can appear only once in a bulk update.", 400);
-  }
   if (typeof repo.getItemsByIds !== "function" || typeof repo.saveBulkItems !== "function") {
     throw new McpError("bulk_unavailable", "Certo cannot run an atomic bulk update on this server. Nothing was applied.", 503);
   }
   const plans = [];
   const [catalog, rows] = await Promise.all([
     loadCatalog(repo, workspaceId, token.userId),
-    repo.getItemsByIds(ids),
+    unique.size ? repo.getItemsByIds([...unique]) : [],
   ]);
   const listed = new Map(rows.map(item => [item.id, item]));
   const currentById = new Map();
   for (const [index, entry] of entries.entries()) {
+    if (invalidRows.has(index)) { plans.push(invalidRows.get(index)); continue; }
     const id = ids[index];
     try {
       const current = listed.get(id);
@@ -1276,10 +1358,16 @@ async function bulkUpdate(repo, token, args, now) {
     }
   }
   const dryRun = args.dry_run === true;
-  if (dryRun || plans.some((plan) => !plan.ok)) {
+  const failed = plans.filter(plan => !plan.ok);
+  const valid = plans.filter(plan => plan.ok);
+  if (dryRun || !valid.length || (failed.length && args.continue_on_error !== true)) {
     return {
       dry_run: dryRun,
       applied: false,
+      partial: false,
+      failed_count: failed.length,
+      succeeded_count: 0,
+      validated_count: valid.length,
       results: plans.map((plan) => {
         if (args.verbose !== true) return plan.ok ? mutationSummary(plan.next, false) : plan;
         const copy = { ...plan };
@@ -1288,27 +1376,27 @@ async function bulkUpdate(repo, token, args, now) {
       }),
     };
   }
-  const savedIds = plans.map(plan => plan.item_id);
-  const audits = plans.map(plan => prepareWrite(token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now));
-  const patches = plans.map(({ item_id, next }) => {
+  const savedIds = valid.map(plan => plan.item_id);
+  const audits = valid.map(plan => prepareWrite(token, currentById.get(plan.item_id), plan.next, "", "bulk_update", now));
+  const patches = valid.map(({ item_id, next }) => {
     const current = currentById.get(item_id);
     const changed = Object.entries(next).filter(([key, value]) => key !== "id" && !Object.is(value, current[key]));
     return { id: item_id, ...defined(Object.fromEntries(changed)) };
   });
   await repo.saveBulkItems(patches, audits);
-  if (args.verbose !== true) {
-    return { dry_run: false, applied: true, results: plans.map(plan => mutationSummary(plan.next, false)) };
-  }
   return {
     dry_run: false,
-    applied: true,
-    results: plans.map((plan) => ({
+    applied: failed.length === 0,
+    partial: failed.length > 0,
+    failed_count: failed.length,
+    succeeded_count: valid.length,
+    results: plans.map((plan) => !plan.ok ? plan : args.verbose !== true ? mutationSummary(plan.next, false) : ({
       item_id: plan.item_id,
       ok: true,
       before: plan.before,
       after: plan.after,
     })),
-    updated: savedIds,
+    ...(args.verbose === true ? { updated: savedIds } : {}),
   };
 }
 
@@ -1334,7 +1422,7 @@ async function deleteItem(repo, token, args, now) {
     removed, recoverable_until: item.purgeAfter || null, item: mutationSummary(item, false), ...extra,
   });
   if (isDeleted(current)) {
-    if (text(current.status) === "deleted" || current.deletedAt) return result(current, [], { already_deleted: true });
+    if (text(current.status) === "deleted" || current.deletedAt) return result(current, [], { already_deleted: true, ...(args.dry_run === true ? { dry_run: true, applied: false } : {}) });
     throw new McpError("already_deleted", "This item is archived.", 409);
   }
   const readFull = cascade || full || typeof repo.listDirectChildren !== "function";
@@ -1343,17 +1431,32 @@ async function deleteItem(repo, token, args, now) {
     throw new McpError("delete_scope_too_large", "The deletion scope is too large to verify. Delete a smaller branch first; nothing was applied.", 413);
   }
   const items = rows.filter(item => text(item.workspaceId) === workspaceId && !text(item.runWorld));
-  if (!cascade && childrenOf(items, current.id).length) {
-    throw new McpError("has_children", "Delete or move the child items first, or pass cascade true.", 409);
-  }
+  const blockers = !cascade ? childrenOf(items, current.id).map(deletionPreview) : [];
   const targets = [current, ...(cascade ? descendants(items, current.id).filter(row => !isDeleted(row)) : [])];
+  if (args.dry_run === true) return { workspace_id: workspaceId, workspace_name: workspaceName, dry_run: true,
+    applied: false, can_delete: !blockers.length && targets.length <= BULK_LIMIT,
+    ...(!blockers.length ? {} : { code: "has_children" }), blocking_children: blockers, items: targets.map(deletionPreview) };
+  if (blockers.length) {
+    throw Object.assign(new McpError("has_children", "Delete or move the child items first, or pass cascade true.", 409), { current: { blocking_children: blockers } });
+  }
+  const catalog = full ? await loadCatalog(repo, workspaceId, token.userId) : null;
+  const removedById = await commitTrash(repo, token, workspaceId, targets, now);
+  const saved = removedById.get(current.id);
+  return result(saved, [...removedById.keys()], catalog
+    ? { item: publicItem(saved, catalog, items.map(item => removedById.get(item.id) || item)) }
+    : {});
+}
+
+const deletionPreview = row => ({ id: row.id, title: row.title || "", status: row.status || "" });
+
+async function commitTrash(repo, token, workspaceId, targets, now) {
+  if (!targets.length) return new Map();
   if (targets.length > BULK_LIMIT) {
     throw new McpError("delete_scope_too_large", `Cascade supports up to ${BULK_LIMIT} items including the parent; nothing was applied.`, 413);
   }
   if (typeof repo.getItemsByIds !== "function" || typeof repo.saveBulkItems !== "function") {
     throw new McpError("bulk_unavailable", "Atomic delete storage is unavailable. Nothing was applied.", 503);
   }
-  const catalog = full ? await loadCatalog(repo, workspaceId, token.userId) : null;
   const verified = new Map((await repo.getItemsByIds(targets.map(row => row.id))).map(row => [row.id, row]));
   const patches = [];
   const audits = [];
@@ -1379,10 +1482,101 @@ async function deleteItem(repo, token, args, now) {
     const ambiguous = !error?.status || error.status >= 500;
     if (!ambiguous || typeof repo.hasAudit !== "function" || !await repo.hasAudit(audits[0].id).catch(() => false)) throw error;
   }
-  const saved = removedById.get(current.id);
-  return result(saved, [...removedById.keys()], catalog
-    ? { item: publicItem(saved, catalog, items.map(item => removedById.get(item.id) || item)) }
-    : {});
+  return removedById;
+}
+
+async function completeWorkSnapshot(repo, workspaceId) {
+  const rows = await repo.listItems(workspaceId);
+  if (rows.length >= ITEM_FETCH_CAP) throw new McpError("incomplete_snapshot", "Workspace exceeds the safe snapshot limit; no changes were applied.", 409);
+  return rows.filter(row => text(row.workspaceId) === workspaceId && !text(row.runWorld));
+}
+
+async function bulkDelete(repo, token, args, now) {
+  requireDelete(token);
+  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
+  const ids = Array.isArray(args.item_ids) ? [...new Set(args.item_ids.map(text))] : [];
+  if (!ids.length || ids.length > BULK_LIMIT || ids.includes("")) throw new McpError("invalid_items", "Provide 1–200 item IDs.", 400);
+  const rows = await completeWorkSnapshot(repo, workspaceId);
+  const indexed = new Map(rows.map(row => [row.id, row]));
+  const targets = new Map();
+  const missing = [];
+  for (const id of ids) {
+    const row = indexed.get(id);
+    if (!row) { missing.push(id); continue; }
+    if (isDeleted(row)) continue;
+    targets.set(id, row);
+    if (args.cascade === true) for (const child of descendants(rows, id)) if (!isDeleted(child)) targets.set(child.id, child);
+  }
+  const blockers = [...targets.keys()].flatMap(parent => childrenOf(rows, parent).filter(child => !targets.has(child.id))
+    .map(child => ({ ...deletionPreview(child), parent_id: parent })));
+  const result = { workspace_id: workspaceId, dry_run: args.dry_run === true, applied: false,
+    can_delete: !blockers.length && !missing.length && targets.size <= BULK_LIMIT, missing_item_ids: missing, blocking_children: blockers,
+    ...(blockers.length ? { code: "has_children" } : {}), items: [...targets.values()].map(deletionPreview) };
+  if (args.dry_run === true || !result.can_delete) return result;
+  const removed = await commitTrash(repo, token, workspaceId, [...targets.values()], now);
+  return { ...result, applied: true, removed: [...removed.keys()] };
+}
+
+async function bulkSetParent(repo, token, args, now) {
+  requireWrite(token);
+  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
+  const entries = Array.isArray(args.items) ? args.items : [];
+  const ids = entries.map(row => text(row?.item_id));
+  if (!ids.length || ids.length > BULK_LIMIT || new Set(ids).size !== ids.length || ids.includes("")) {
+    throw new McpError("invalid_items", "Provide 1–200 distinct items.", 400);
+  }
+  const rows = await completeWorkSnapshot(repo, workspaceId);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const proposed = new Map(byId);
+  const workspace = await repo.getWorkspace(workspaceId);
+  const warnings = [];
+  for (const entry of entries) {
+    if (!Object.hasOwn(entry, "parent_id")) throw new McpError("parent_required", "Pass parent_id explicitly, including null to clear.", 400);
+    const id = text(entry.item_id);
+    const rawParent = text(entry.parent_id);
+    const row = byId.get(id);
+    const parent = rawParent ? byId.get(rawParent) : null;
+    if (!row || isDeleted(row) || (rawParent && !parent)) throw new McpError("not_found", "Item or parent is unavailable.", 404);
+    const kind = kindOf(row);
+    assertParentLink(kind, parent);
+    if (["feature", "subtask"].includes(kind) && !parent) throw new McpError("parent_required", parentMessage(kind), 400);
+    if (["pbi", "story", "task"].includes(kind) && kindOf(parent) !== "feature") {
+      if (workspace?.orphanPolicy === "block") throw new McpError("feature_required", "This workspace requires a parent Feature.", 409);
+      if (workspace?.orphanPolicy === "warn") warnings.push({ item_id: id, code: "feature_recommended" });
+    }
+    if (parent?.projectId && row.projectId && parent.projectId !== row.projectId) throw new McpError("cross_project_parent", "Parent and item must belong to the same project.", 409);
+    proposed.set(id, { ...row, parentId: parent?.id || null });
+  }
+  const nextRows = [...proposed.values()];
+  for (const id of ids) assertNoCycle(nextRows, id, proposed.get(id).parentId);
+  const affected = new Set(ids);
+  for (const id of ids) for (const child of descendants(nextRows, id)) if (!isDeleted(child)) affected.add(child.id);
+  if (affected.size > BULK_LIMIT) throw new McpError("bulk_too_large", "This change would update more than 200 items including descendants.", 413);
+  const checked = args.dry_run === true ? byId : new Map((await repo.getItemsByIds([...affected])).map(row => [row.id, row]));
+  const patches = [];
+  const audits = [];
+  for (const id of affected) {
+    const current = checked.get(id);
+    const previous = byId.get(id);
+    if (!current || current.workspaceId !== workspaceId || isDeleted(current)
+        || text(current.parentId) !== text(previous.parentId)) throw new McpError("bulk_conflict", "The hierarchy changed. Nothing was applied.", 409);
+    const next = { ...current, parentId: proposed.get(id).parentId || null, epicId: null, featureId: null };
+    const seen = new Set([id]);
+    let parent = proposed.get(next.parentId);
+    while (parent && !seen.has(parent.id)) {
+      seen.add(parent.id);
+      if (kindOf(parent) === "epic" && !next.epicId) next.epicId = parent.id;
+      if (kindOf(parent) === "feature" && !next.featureId) next.featureId = parent.id;
+      parent = proposed.get(parent.parentId);
+    }
+    if (args.dry_run !== true) audits.push(prepareWrite(token, current, next, "Parent updated", "bulk_set_parent", now));
+    patches.push(defined({ id, parentId: next.parentId, epicId: next.epicId, featureId: next.featureId,
+      ...(args.dry_run !== true ? { updatedAt: next.updatedAt, updatedBy: next.updatedBy, statusHistory: next.statusHistory } : {}) }));
+  }
+  if (args.dry_run !== true) await repo.saveBulkItems(patches, audits);
+  return { workspace_id: workspaceId, applied: args.dry_run !== true, dry_run: args.dry_run === true,
+    affected_count: patches.length, warnings, results: patches.map(row => ({ item_id: row.id, parent_id: row.parentId, ok: true,
+      before: comparable(byId.get(row.id)), after: comparable({ ...byId.get(row.id), ...row }) })) };
 }
 
 async function searchItems(repo, token, args) {
@@ -1410,12 +1604,125 @@ async function searchItems(repo, token, args) {
 
 async function listProjects(repo, token, args) {
   const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
-  const catalog = await loadCatalog(repo, workspaceId, token.userId);
+  const [workspace, projects, rows, directory] = await Promise.all([
+    repo.getWorkspace(workspaceId), repo.listProjects(workspaceId), completeWorkSnapshot(repo, workspaceId),
+    repo.loadCatalog(workspaceId, token.userId),
+  ]);
+  const counts = new Map();
+  for (const row of rows) {
+    if (!row.projectId || isDeleted(row)) continue;
+    const count = counts.get(row.projectId) || { open_item_count: 0, closed_item_count: 0 };
+    count[isCompleted(row) ? "closed_item_count" : "open_item_count"]++;
+    counts.set(row.projectId, count);
+  }
+  const catalog = buildCatalog([], directory?.members || []);
+  catalog.workspaceId = workspaceId;
   return {
     workspace_id: workspaceId,
-    workspace_name: catalog.workspaceName,
-    projects: catalog.projects,
+    workspace_name: workspace?.name || workspaceId,
+    projects: projects.filter(project => text(project.workspaceId) === workspaceId).map(project => ({
+      id: project.id, name: text(project.name || project.title) || project.id, status: project.status || "",
+      ...(counts.get(project.id) || { open_item_count: 0, closed_item_count: 0 }),
+      ...projectSharing(project, catalog),
+    })),
   };
+}
+
+function projectSharing(project, catalog) {
+  const owner = text(project.ownerId || project.userId || project.createdBy);
+  const values = [owner];
+  for (const key of ["memberIds", "teamMemberIds", "visibleToUserIds", "sharedWithUserIds", "visibleToEmails"]) {
+    if (Array.isArray(project[key])) values.push(...project[key]);
+  }
+  const people = new Map();
+  for (const value of values.map(text).filter(Boolean)) {
+    const person = catalog.members.find(entry => [entry.id, entry.memberId, entry.email].some(key => key && key.toLowerCase() === value.toLowerCase()));
+    const id = person?.id || value;
+    people.set(id, { id, name: person?.name || null });
+  }
+  return { members: [...people.values()], member_count: people.size, is_shared: Boolean(people.size > 1 || project.teamId || project.visibility === "workspace") };
+}
+
+async function projectLifecycle(repo, token, args, now, status) {
+  requireAdmin(token);
+  if (status === "deleted") requireDelete(token);
+  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
+  await requireWorkspaceAdmin(repo, token, workspaceId);
+  const projectId = text(args.project_id);
+  if (!projectId || projectId.includes("/") || projectId === "." || projectId === "..") throw new McpError("invalid_project", "A valid project_id is required.", 400);
+  const project = await repo.getProject(projectId);
+  if (!project || project.workspaceId !== workspaceId) throw new McpError("not_found", "Project not found in this workspace.", 404);
+  if (project.status === "deleted" && status === "archived") throw new McpError("deleted", "Restore the project before archiving.", 409);
+  const rows = typeof repo.listProjectItems === "function"
+    ? await repo.listProjectItems(workspaceId, projectId) : await completeWorkSnapshot(repo, workspaceId);
+  if (rows.length >= ITEM_FETCH_CAP) throw new McpError("incomplete_snapshot", "Cannot verify every item in this project.", 409);
+  const open = rows.filter(item => item.projectId === projectId && item.workspaceId === workspaceId && !text(item.runWorld) && !isDeleted(item) && !isCompleted(item));
+  const result = { workspace_id: workspaceId, project_id: projectId, status, applied: false, open_item_count: open.length };
+  if (args.dry_run === true) return { ...result, dry_run: true, can_apply: open.length === 0, blocking_items: open.slice(0, 50).map(deletionPreview) };
+  if (open.length) throw Object.assign(new McpError("open_project_items", "Close or move open project items first.", 409), { current: { ...result, blocking_items: open.slice(0, 50).map(deletionPreview) } });
+  if (project.status === status) return { ...result, applied: true, already_applied: true };
+  if (typeof repo.updateProjectLifecycle !== "function") throw new McpError("unavailable", "Project lifecycle storage is unavailable.", 503);
+  const at = new Date(now).toISOString();
+  await repo.updateProjectLifecycle(projectId, workspaceId, { status, updatedAt: at, previousStatus: project.status || "active",
+    ...(status === "deleted" ? { deletedAt: at, purgeAfter: new Date(now + SOFT_DELETE_MS).toISOString() } : { archivedAt: at }) }, (latest, current) => {
+    if (current.status !== project.status || latest.some(row => row.workspaceId === workspaceId && row.projectId === projectId && !text(row.runWorld) && !isDeleted(row) && !isCompleted(row))) {
+      throw new McpError("project_conflict", "Project or open items changed. Preview the operation again.", 409);
+    }
+  });
+  return { ...result, applied: true };
+}
+
+async function setHierarchyPolicy(repo, token, args) {
+  requireAdmin(token);
+  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
+  await requireWorkspaceAdmin(repo, token, workspaceId);
+  if (!["allow", "warn", "block"].includes(args.orphan_policy)) throw new McpError("invalid_policy", "Choose allow, warn, or block.", 400);
+  if (typeof repo.setHierarchyPolicy !== "function") throw new McpError("unavailable", "Workspace policy storage is not available.", 503);
+  await repo.setHierarchyPolicy(workspaceId, args.orphan_policy);
+  return { workspace_id: workspaceId, orphan_policy: args.orphan_policy };
+}
+
+async function cleanupTagReferences(repo, token, args, now) {
+  requireAdmin(token);
+  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
+  await requireWorkspaceAdmin(repo, token, workspaceId);
+  const [catalog, rows] = await Promise.all([loadCatalog(repo, workspaceId, token.userId), completeWorkSnapshot(repo, workspaceId)]);
+  // Do not guess whether a free-text legacy label is a document ID.
+  const known = new Set(catalog.tags.map(tag => tag.id));
+  const knownCategory = catalog.allCategoryIds;
+  const patchFor = (item) => {
+    const tagIds = Array.isArray(item.tagIds) ? item.tagIds : [];
+    const categoryIds = Array.isArray(item.categoryIds) ? item.categoryIds : [];
+    const stale = new Set([...tagIds.filter(id => !known.has(id) && !knownCategory.has(id)), ...categoryIds.filter(id => !knownCategory.has(id))]);
+    if (!stale.size) return null;
+    return {
+      stale: [...stale],
+      patch: { tagIds: tagIds.filter(id => !stale.has(id)), categoryIds: categoryIds.filter(id => !stale.has(id)),
+        ...(Array.isArray(item.tags) ? { tags: item.tags.filter(value => !stale.has(value)) } : {}) },
+    };
+  };
+  const selected = rows.flatMap(item => patchFor(item) ? [item] : []).sort((a, b) => a.id.localeCompare(b.id))
+    .filter(item => !args.after_id || item.id.localeCompare(text(args.after_id)) > 0);
+  const group = selected.slice(0, BULK_LIMIT);
+  const dryRun = args.dry_run !== false;
+  if (!dryRun && group.length) {
+    const verified = await repo.getItemsByIds(group.map(row => row.id));
+    if (verified.length !== group.length || verified.some(row => row.workspaceId !== workspaceId || text(row.runWorld))) {
+      throw new McpError("bulk_conflict", "The items changed; refresh the migration preview.", 409);
+    }
+    const audits = [];
+    const patches = verified.flatMap(row => {
+      const update = patchFor(row);
+      if (!update) return [];
+      const next = { ...row, ...update.patch };
+      audits.push(prepareWrite(token, row, next, "Removed dangling tag references", "cleanup_tag_references", now));
+      return [{ id: row.id, ...update.patch, updatedAt: next.updatedAt, statusHistory: next.statusHistory }];
+    });
+    if (patches.length) await repo.saveBulkItems(patches, audits);
+  }
+  return { workspace_id: workspaceId, dry_run: dryRun, applied: !dryRun,
+    results: group.map(row => ({ item_id: row.id, dangling_ids: patchFor(row).stale })),
+    next_after_id: selected.length > group.length ? group.at(-1).id : null };
 }
 
 async function getProject(repo, token, args) {
@@ -1684,61 +1991,6 @@ function bulkResult(plans, dryRun) {
   };
 }
 
-async function bulkSetParent(repo, token, args, now) {
-  requireWrite(token);
-  const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
-  const entries = bulkRows(args);
-  const ids = entries.map((entry) => text(entry?.item_id));
-  if (new Set(ids).size !== ids.length) {
-    throw new McpError("duplicate_item", "Each item_id can appear only once.", 400);
-  }
-  const items = await workspaceItems(repo, workspaceId);
-  const catalog = await loadCatalog(repo, workspaceId, token.userId);
-  const plans = [];
-  for (const entry of entries) {
-    try {
-      const current = await requireItem(repo, workspaceId, entry?.item_id);
-      if (isDeleted(current)) throw new McpError("deleted", "This item is in the trash.", 409);
-      let parent = null;
-      if (text(entry?.parent_id)) {
-        parent = await requireItem(repo, workspaceId, entry.parent_id);
-        if (parent.id === current.id) throw new McpError("invalid_parent", "An item cannot be its own parent.", 400);
-        assertNoCycle(items, current.id, parent.id);
-      }
-      assertParentLink(kindOf(current), parent);
-      const next = { ...current };
-      applyParent(next, parent);
-      plans.push({
-        item_id: current.id,
-        ok: true,
-        before: comparable(current),
-        after: comparable(next),
-        next,
-      });
-    } catch (error) {
-      plans.push({
-        item_id: text(entry?.item_id),
-        ok: false,
-        code: error.code || "tool_error",
-        message: error.message,
-      });
-    }
-  }
-  const dryRun = args.dry_run === true;
-  if (dryRun || plans.some((plan) => !plan.ok)) return { ...bulkResult(plans, dryRun), workspace_id: workspaceId, workspace_name: catalog.workspaceName };
-  for (const plan of plans) {
-    const current = items.find((item) => item.id === plan.item_id);
-    await persist(repo, token, current, plan.next, "", "bulk_set_parent", now);
-  }
-  return {
-    workspace_id: workspaceId,
-    workspace_name: catalog.workspaceName,
-    dry_run: false,
-    applied: true,
-    results: plans.map((plan) => ({ item_id: plan.item_id, ok: true, before: plan.before, after: plan.after })),
-  };
-}
-
 async function bulkMove(repo, token, args, now) {
   requireWrite(token);
   const sourceId = await requireWorkspace(repo, token, args.workspace_id);
@@ -1952,14 +2204,20 @@ const TOOL_RUNNERS = {
   list_fields: listFields,
   search: searchItems,
   list_projects: listProjects,
+  archive_project: (repo, token, args, now) => projectLifecycle(repo, token, args, now, "archived"),
+  delete_project: (repo, token, args, now) => projectLifecycle(repo, token, args, now, "deleted"),
   get_project: getProject,
   create_item: createItem,
   update_item: updateItem,
   set_parent: setParent,
+  bulk_set_parent: bulkSetParent,
+  set_hierarchy_policy: setHierarchyPolicy,
   change_type: changeType,
   move_item_to_workspace: moveItem,
   duplicate_item: duplicateItem,
   delete_item: deleteItem,
+  bulk_delete: bulkDelete,
+  cleanup_tag_references: cleanupTagReferences,
   restore_item: restoreItem,
   add_subtask: addSubtask,
   update_subtask: updateSubtask,
@@ -1972,7 +2230,6 @@ const TOOL_RUNNERS = {
   set_assignee: setAssignee,
   list_members: listMembers,
   bulk_update: bulkUpdate,
-  bulk_set_parent: bulkSetParent,
   bulk_move_to_workspace: bulkMove,
   create_client_option: (repo, token, args, now) => createCatalogOption(repo, token, args, now, OPTION_GROUPS.create_client_option),
   create_delivery_option: (repo, token, args, now) => createCatalogOption(repo, token, args, now, OPTION_GROUPS.create_delivery_option),
@@ -1996,7 +2253,7 @@ const commonItemProps = {
   due_date: { type: "string" },
   priority: {},
   status: { type: "string" },
-  project_id: { type: "string" },
+  project_id: { type: ["string", "null"], description: "Project ID, or null / empty string to clear it." },
   external_id: { type: "string", description: "Source id. A live item with the same external_id in this workspace is returned instead of creating another." },
   assignee: { type: "string" },
 };
@@ -2034,7 +2291,7 @@ export const MCP_TOOLS = [
       incluir_completados: { type: "boolean" },
       fields: { type: "array", items: { type: "string" } },
       cursor: { type: "string" },
-      limit: { type: "integer", minimum: 1, maximum: 100 },
+      limit: { type: "integer", minimum: 1, maximum: LIST_PAGE_LIMIT },
     }, ["workspace_id"]),
   },
   {
@@ -2135,6 +2392,7 @@ export const MCP_TOOLS = [
     inputSchema: schema({
       ...workspaceProp,
       dry_run: { type: "boolean" },
+      continue_on_error: { type: "boolean", default: false, description: "Commit valid rows even if another row fails validation." },
       verbose: verboseProp,
       items: { type: "array", items: { type: "object" } },
     }, ["workspace_id", "items"]),
@@ -2146,8 +2404,32 @@ export const MCP_TOOLS = [
       ...workspaceProp,
       item_id: { type: "string" },
       cascade: { type: "boolean" },
+      dry_run: { type: "boolean" },
       verbose: verboseProp,
     }, ["workspace_id", "item_id"]),
+  },
+  {
+    name: "bulk_delete",
+    description: "Atomically soft-delete up to 200 items, including cascaded children. Preview blocking children with dry_run.",
+    inputSchema: schema({ ...workspaceProp, item_ids: { type: "array", items: { type: "string" }, maxItems: BULK_LIMIT }, cascade: { type: "boolean" }, dry_run: { type: "boolean" } }, ["workspace_id", "item_ids"]),
+  },
+  {
+    name: "bulk_set_parent",
+    description: "Validate and update parent links for multiple items in one commit. Send null to clear a link.",
+    inputSchema: schema({ ...workspaceProp, dry_run: { type: "boolean" }, items: { type: "array", items: schema({ item_id: { type: "string" }, parent_id: { type: ["string", "null"] } }, ["item_id", "parent_id"]) } }, ["workspace_id", "items"]),
+  },
+  {
+    name: "set_hierarchy_policy",
+    description: "Admin only. Let MCP allow, warn about, or block new PBIs/tasks without a parent Feature. Does not change existing items.",
+    inputSchema: schema({ ...workspaceProp, orphan_policy: { type: "string", enum: ["allow", "warn", "block"] } }, ["workspace_id", "orphan_policy"]),
+  },
+  ...["archive_project", "delete_project"].map(name => ({
+    name, description: "Change project lifecycle only if no open items remain. Delete is recoverable, never permanent. Admin permission required.",
+    inputSchema: schema({ ...workspaceProp, project_id: { type: "string" }, dry_run: { type: "boolean" } }, ["workspace_id", "project_id"]),
+  })),
+  {
+    name: "cleanup_tag_references", description: "Preview a bounded repair of obsolete tag IDs. Explicit dry_run:false applies one page; never deletes items.",
+    inputSchema: schema({ ...workspaceProp, dry_run: { type: "boolean", default: true }, after_id: { type: "string" } }, ["workspace_id"]),
   },
   {
     name: "search",
@@ -2252,15 +2534,6 @@ export const MCP_TOOLS = [
     inputSchema: schema(workspaceProp, ["workspace_id"]),
   },
   {
-    name: "bulk_set_parent",
-    description: "Reparent up to 200 items. dry_run returns the diff and writes nothing. Any invalid row writes nothing.",
-    inputSchema: schema({
-      ...workspaceProp,
-      dry_run: { type: "boolean" },
-      items: { type: "array", items: { type: "object" } },
-    }, ["workspace_id", "items"]),
-  },
-  {
     name: "bulk_move_to_workspace",
     description: "Move up to 200 items, with their children, to another workspace on this token. dry_run writes nothing.",
     inputSchema: schema({
@@ -2304,7 +2577,49 @@ export const MCP_TOOLS = [
   },
 ];
 
-export async function executeTool(repo, token, name, args, now = Date.now()) {
+const RETRY_SAFE_TOOLS = new Set(["create_item", "add_subtask", "update_item", "add_comment", "set_parent", "bulk_update", "delete_item", "bulk_delete", "bulk_set_parent", "archive_project", "delete_project", "set_hierarchy_policy", "cleanup_tag_references"]);
+
+function orderedJson(value) {
+  if (Array.isArray(value)) return value.map(orderedJson);
+  return value && typeof value === "object"
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJson(value[key])]))
+    : value;
+}
+
+export async function executeTool(repo, token, name, args = {}, now = Date.now()) {
+  if (!Object.hasOwn(args, "idempotency_key")) return executeToolInternal(repo, token, name, args, now);
+  const { idempotency_key: key, ...input } = args;
+  if (!RETRY_SAFE_TOOLS.has(name) || typeof key !== "string" || !/^[\w.:@-]{1,128}$/.test(key)) {
+    throw new McpError("invalid_idempotency_key", "Use a 1–128 character idempotency key on a supported write tool.", 400);
+  }
+  if (input.dry_run === true) return executeToolInternal(repo, token, name, input, now);
+  requireWrite(token);
+  const workspaceId = await requireWorkspace(repo, token, input.workspace_id);
+  if (typeof repo.reserveReceipt !== "function") throw new McpError("idempotency_unavailable", "This server does not have idempotency storage.", 503);
+  const id = await sha256Hex(JSON.stringify([token.id, workspaceId, name, key]));
+  const fingerprint = await sha256Hex(JSON.stringify(orderedJson(input)));
+  if (!await repo.reserveReceipt(id, fingerprint)) {
+    const receipt = await repo.readReceipt(id);
+    if (receipt && receipt.fingerprint !== fingerprint) throw new McpError("idempotency_conflict", "This key was used for different request arguments.", 409);
+    if (receipt?.state === "complete") return receipt.result ? JSON.parse(receipt.result) : { idempotent_replay: true, result_available: false };
+    if (receipt?.state === "rejected") throw new McpError(receipt.code, receipt.message, receipt.status);
+    throw new McpError("idempotency_pending", "This request is pending or its outcome could not be confirmed. Check the affected records; do not use a new key to retry.", 409);
+  }
+  let result;
+  try {
+    result = await executeToolInternal(repo, token, name, input, now);
+  } catch (error) {
+    if (error instanceof McpError && error.status >= 400 && error.status < 500) {
+      await repo.finishReceipt(id, { state: "rejected", code: error.code, message: error.message, status: error.status });
+    }
+    throw error;
+  }
+  const serialized = JSON.stringify(result);
+  await repo.finishReceipt(id, { state: "complete", result: new TextEncoder().encode(serialized).byteLength <= 400000 ? serialized : "" });
+  return result;
+}
+
+async function executeToolInternal(repo, token, name, args, now) {
   if (hasRunDelegation(token) && name !== "list_workspaces") {
     await requireWorkspace(repo,token,args?.workspace_id);
     if(name==="get_readiness")return runReadiness(repo,token,args||{},now);
@@ -2445,10 +2760,12 @@ async function dispatchMethod(repo, token, message, now) {
   }
   if (method === "ping") return {};
   if (method === "tools/list") {
-    if (!hasRunDelegation(token)) return {tools:MCP_TOOLS};
+    const withRetryKey = tool => RETRY_SAFE_TOOLS.has(tool.name) ? { ...tool, inputSchema: { ...tool.inputSchema,
+      properties: { ...tool.inputSchema.properties, idempotency_key: { type: "string", maxLength: 128 } } } } : tool;
+    if (!hasRunDelegation(token)) return {tools:MCP_TOOLS.map(withRetryKey)};
     const fields=Object.fromEntries(["lane","decision","epic","feature","context","deliverable","doneWhen","done_when","nextStep","next_step","source","owner","dueDate","due_date","outcome","evidence_source_id"].map(key=>[key,{type:"string"}]));
     const tools=MCP_TOOLS.filter(tool=>["list_workspaces","create_item","update_item","add_comment"].includes(tool.name)).map(tool=> tool.name==="list_workspaces" ? tool : ({...tool,description:`Private Run ${tool.name}. Completion requires evidence; no delete or access changes. Existing title/priority changes must use propose_decision for human approval.`,inputSchema:{type:"object",properties:{workspace_id:{type:"string"},item_id:{type:"string"},title:{type:"string"},external_id:{type:"string"},priority:{type:"string",enum:["P1","P2","P3","P4"]},comment:{type:"string"},...fields,dry_run:{type:"boolean"}},required:tool.name==="create_item"?["workspace_id","title","external_id","lane","decision","epic","context","deliverable","doneWhen","nextStep","source"]:["workspace_id","item_id"],additionalProperties:false}}));
-    return {tools:[...tools,...RUN_TOOLS,...RUN_WORKFLOW_TOOLS]};
+    return {tools:[...tools.map(withRetryKey),...RUN_TOOLS,...RUN_WORKFLOW_TOOLS]};
   }
   if (method === "tools/call") {
     const name = text(message.params?.name);
@@ -2655,6 +2972,7 @@ export async function handleMcpAdmin({ repo, method, path, body, user, now = Dat
 }
 
 export function createMemoryMcpRepo() {
+  const receipts = new Map();
   const state = {
     tokens: [],
     items: [],
@@ -2714,9 +3032,14 @@ export function createMemoryMcpRepo() {
         return member.workspaceId === workspaceId && member.userId === userId && (status === "active" || status === "accepted");
       });
     },
+    async userCanManageWorkspace(userId, workspaceId) {
+      return state.workspaces.some(row => row.id === workspaceId && row.ownerId === userId)
+        || state.members.some(row => row.workspaceId === workspaceId && row.userId === userId
+          && ["active", "accepted"].includes(row.status) && ["admin", "owner"].includes(row.role));
+    },
     async getWorkspace(workspaceId) {
       const workspace = state.workspaces.find((row) => row.id === workspaceId);
-      return workspace ? { id: workspace.id, name: workspace.name || workspace.id } : null;
+      return workspace ? { id: workspace.id, name: workspace.name || workspace.id, orphanPolicy: workspace.mcpOrphanPolicy } : null;
     },
     async listItems(workspaceId) {
       return state.items.filter((item) => item.workspaceId === workspaceId).slice(0, ITEM_FETCH_CAP);
@@ -2726,6 +3049,17 @@ export function createMemoryMcpRepo() {
     },
     async hasAudit(auditId) {
       return state.audits.some(row => row.id === auditId);
+    },
+    async reserveReceipt(id, fingerprint) {
+      if (receipts.has(id)) return false;
+      receipts.set(id, { fingerprint, state: "pending" });
+      return true;
+    },
+    async readReceipt(id) {
+      return receipts.get(id) || null;
+    },
+    async finishReceipt(id, result) {
+      receipts.set(id, { ...receipts.get(id), ...result });
     },
     async getItem(itemId) {
       return state.items.find((item) => item.id === itemId) || null;
@@ -2761,6 +3095,17 @@ export function createMemoryMcpRepo() {
     },
     async getProject(projectId) {
       return state.projects.find((project) => project.id === projectId) || null;
+    },
+    async updateProjectLifecycle(projectId, workspaceId, patch, validate) {
+      const project = state.projects.find(row => row.id === projectId && row.workspaceId === workspaceId);
+      if (!project) throw new McpError("not_found", "Project not found.", 404);
+      validate(state.items, project);
+      Object.assign(project, patch);
+    },
+    async setHierarchyPolicy(workspaceId, orphanPolicy) {
+      const workspace = state.workspaces.find(row => row.id === workspaceId);
+      if (!workspace) throw new McpError("not_found", "Workspace not found.", 404);
+      workspace.mcpOrphanPolicy = orphanPolicy;
     },
     async saveCategory(record) {
       const index = state.categories.findIndex((row) => row.id === record.id);

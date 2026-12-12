@@ -224,7 +224,8 @@ test("bulk_update accepts id, reports missing row index, and writes nothing on i
   assert.equal(failed.results[1].code, "not_found");
   assert.equal(JSON.stringify(repo.state.items), snapshot);
   const compact = await run("bulk_update", { items: [{ id: item.id, status: "done" }] });
-  assert.deepEqual(compact, { dry_run: false, applied: true, results: [{ ...item, status: "done", created: false }] });
+  assert.deepEqual(compact, { dry_run: false, applied: true, partial: false, failed_count: 0, succeeded_count: 1,
+    results: [{ ...item, status: "done", created: false }] });
   const preview = await run("bulk_update", { dry_run: true, verbose: true, items: [{ id: item.id, status: "todo" }] });
   assert.equal(preview.results[0].before.status, "done");
   assert.equal(preview.results[0].after.status, "todo");

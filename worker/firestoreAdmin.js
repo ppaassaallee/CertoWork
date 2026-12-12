@@ -349,7 +349,7 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
       let rows=[];
       const creationFields = new Map();
       if(options.readItems!==false) {
-        const filters={workspaceId,...(options.ownerId&&options.world?{userId:options.ownerId,runWorld:options.world}:{})};
+        const filters={workspaceId,...(options.ownerId&&options.world?{userId:options.ownerId,runWorld:options.world}:{}),...(options.projectId?{projectId:options.projectId}:{})};
         const read=async(fields,limit)=>{
           const conditions=Object.entries(fields).map(([fieldPath,value])=>({fieldFilter:{field:{fieldPath},op:"EQUAL",value:{stringValue:value}}}));
           const where=conditions.length===1?conditions[0]:{compositeFilter:{op:"AND",filters:conditions}};
@@ -370,8 +370,9 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
       }
       if(rows.length>2000) throw Object.assign(new Error("Workspace snapshot exceeds safe limit."),{status:409,code:"incomplete_snapshot"});
       let control=null;
-      if(options.controlId) {
-        const response=await fetch(`https://firestore.googleapis.com/v1/${root}:batchGet`,{method:"POST",headers,body:JSON.stringify({transaction,documents:[`${root}/run_agent_state/${options.controlId}`]})});
+      if(options.controlId || options.projectId) {
+        const target = options.projectId ? `projects/${encodeURIComponent(options.projectId)}` : `run_agent_state/${options.controlId}`;
+        const response=await fetch(`https://firestore.googleapis.com/v1/${root}:batchGet`,{method:"POST",headers,body:JSON.stringify({transaction,documents:[`${root}/${target}`]})});
         const payload=await response.json();
         if(!response.ok) throw new Error(payload.error?.message||"Cannot read Run control state.");
         const found=payload.find(entry=>entry.found)?.found;
@@ -379,7 +380,7 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
       }
       const result=await build(rows,control);
       if(!result.writes?.length) return result.value;
-      const writes = result.writes.map(({collection,id,data}) => {
+      const writes = result.writes.map(({collection,id,data,merge}) => {
         const item = collection === "tasks" ? {...data} : data;
         if (collection === "tasks") {
           for (const field of ["createdAt", "updatedAt"]) {
@@ -391,7 +392,8 @@ export async function firestoreRunTransaction(env, workspaceId, build, options =
         const document = encodeFirestoreDocument(item);
         // Keep the original Firestore type and precision for immutable fields.
         if (collection === "tasks" && creationFields.has(id)) document.fields.createdAt = creationFields.get(id);
-        return {update:{name:`${root}/${collection}/${encodeURIComponent(id)}`,...document}};
+        return {update:{name:`${root}/${collection}/${encodeURIComponent(id)}`,...document},
+          ...(merge ? { updateMask: { fieldPaths: Object.keys(document.fields) } } : {})};
       });
       const commit=await fetch(`https://firestore.googleapis.com/v1/${root}:commit`,{method:"POST",headers,body:JSON.stringify({transaction,writes})});
       const committed=await commit.json();

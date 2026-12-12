@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { collection, query, where, onSnapshot, doc, updateDoc, addDoc, serverTimestamp, deleteDoc, setDoc, deleteField } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { prepareTaskCreatePayload, prepareItemWrite } from "../lib/firestorePayload";
+import { restoreItemPatch, softDeletePatch } from "../lib/itemRemoval";
 import { visibleWorkItems } from "../lib/itemRemoval";
 import { setTaskStatus } from "../lib/tasks";
 import { CheckSquare, ArrowLeft, Plus, Loader2, Tag, Repeat, Zap, X, Kanban, ChevronDown, ChevronRight, ChevronLeft, Search, Lightbulb, Scale, Book, Briefcase, Calendar, Inbox, RefreshCw, Timer, Users, Brain, ArrowUp, ArrowDown, SlidersHorizontal, Sparkles, Eye, MoreHorizontal, Sliders, Star, Trash2, Bot } from "./ui/Icon";
@@ -1066,20 +1067,17 @@ export function TasksList({ hideCockpit = false, projectId: filterProjectId }: {
   const handleDeleteTask = async (taskItem: any) => {
     if (!taskItem || !taskItem.id) return;
     try {
-      const taskData = { ...taskItem };
       const taskId = taskItem.id;
-      delete taskData.id;
-
-      await deleteDoc(doc(db, "tasks", taskId));
+      await updateDoc(doc(db, "tasks", taskId), prepareItemWrite(softDeletePatch(taskItem.status)));
 
       pushAction({
         id: `delete-task-${taskId}`,
         description: `Delete task "${taskItem.title}"`,
         undo: async () => {
-          await setDoc(doc(db, "tasks", taskId), prepareItemWrite(taskData));
+          await updateDoc(doc(db, "tasks", taskId), prepareItemWrite(restoreItemPatch(taskItem.status)));
         },
         redo: async () => {
-          await deleteDoc(doc(db, "tasks", taskId));
+          await updateDoc(doc(db, "tasks", taskId), prepareItemWrite(softDeletePatch(taskItem.status)));
         }
       });
     } catch (err) {
