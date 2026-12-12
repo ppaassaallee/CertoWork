@@ -73,6 +73,9 @@ interface Props {
   tab: RunTab;
   onTab: (tab: RunTab) => void;
   onBack: () => void;
+  embedded?: boolean;
+  initialQueueMode?: QueueMode;
+  workspaceName?: string;
 }
 
 const ZONE = "America/Guatemala";
@@ -132,6 +135,15 @@ function savedWorld(): RunWorld {
   return "Pure AI";
 }
 
+function initialHistoryWorld(workspaceName: string | undefined, tab: RunTab): RunWorld {
+  const name = workspaceName?.toLowerCase() || "";
+  if (tab === "life") return "Personal";
+  if (name.includes("boldr")) return "Boldr AI";
+  if (name.includes("pure ai")) return "Pure AI";
+  const previous = savedWorld();
+  return previous === "Personal" && ["queue", "projects", "team", "week"].includes(tab) ? "Pure AI" : previous;
+}
+
 function initials(name?: string | null): string {
   const parts = (name || "").trim().split(/\s+/).filter(Boolean);
   const letters = ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase();
@@ -170,25 +182,26 @@ async function copyText(value: string) {
   }
 }
 
-export function CertoRunDesk({ workspaceId, user, tab, onTab, onBack }: Props) {
+export function CertoRunDesk({ workspaceId, user, tab, onTab, onBack, embedded, initialQueueMode, workspaceName }: Props) {
   if (!canUseCertoRun(user)) return <section role="alert">{t("This module is not available for this account.")}</section>;
-  return <AuthorizedRunDesk workspaceId={workspaceId} user={user} tab={tab} onTab={onTab} onBack={onBack} />;
+  return <AuthorizedRunDesk key={workspaceId} workspaceId={workspaceId} user={user} tab={tab} onTab={onTab} onBack={onBack} embedded={embedded} initialQueueMode={initialQueueMode} workspaceName={workspaceName} />;
 }
 
-function AuthorizedRunDesk({ workspaceId, user, tab, onTab, onBack }: Props) {
+function AuthorizedRunDesk({ workspaceId, user, tab, onTab, onBack, embedded, initialQueueMode, workspaceName }: Props) {
   const locale=useLocale();
   const loadingCopy=locale==="es"?{loading:"Cargando tu espacio delegado…",retry:"Reintentar"}:{loading:"Loading your delegated workspace…",retry:"Retry"};
-  const personalRows = useRunItems(workspaceId);
-  const [world,setWorld]=useState<RunWorld>(savedWorld);
+  const [world,setWorld]=useState<RunWorld>(() => embedded ? initialHistoryWorld(workspaceName, tab) : savedWorld());
+  const personalRows = useRunItems(world==="Personal"?workspaceId:"");
   const {snapshot,error,refresh}=useRunAgentSnapshot(world);
   if(world!=="Personal"&&!snapshot)return <section className="cr-desk cr-agent-loading" aria-live="polite"><h2>{world}</h2><p>{error?runError(error):loadingCopy.loading}</p><button className="cr-tool" type="button" onClick={refresh}>{loadingCopy.retry}</button><button className="cr-tool" type="button" onClick={onBack}>{t("Certo Work")}</button></section>;
-  return <RunDeskView workspaceId={world==="Personal"?workspaceId:snapshot!.workspace_id} user={user} tab={tab} onTab={onTab} onBack={onBack} rows={world==="Personal"?personalRows:snapshot!.items} controlledWorld={world} onWorldChange={setWorld} agentSnapshot={world==="Personal"?undefined:snapshot!} onDataChanged={refresh} agentError={error} />;
+  return <RunDeskView embedded={embedded} initialQueueMode={initialQueueMode} workspaceId={world==="Personal"?workspaceId:snapshot!.workspace_id} user={user} tab={tab} onTab={onTab} onBack={onBack} rows={world==="Personal"?personalRows:snapshot!.items} controlledWorld={world} onWorldChange={setWorld} agentSnapshot={world==="Personal"?undefined:snapshot!} onDataChanged={refresh} agentError={error} />;
 }
 
 /** The real view, separated from its live subscription for non-mutating visual tests. */
-export function RunDeskView({ workspaceId, user, tab, onTab, onBack, rows, controlledWorld, onWorldChange, agentSnapshot, onDataChanged, agentError }: Props & { rows: Array<Record<string, unknown> & { id: string }>; controlledWorld?:RunWorld; onWorldChange?:(world:RunWorld)=>void; agentSnapshot?:AgentSnapshot; onDataChanged?:()=>void; agentError?:string }) {
+export function RunDeskView({ workspaceId, user, tab, onTab, onBack, rows, controlledWorld, onWorldChange, agentSnapshot, onDataChanged, agentError, embedded, initialQueueMode }: Props & { rows: Array<Record<string, unknown> & { id: string }>; controlledWorld?:RunWorld; onWorldChange?:(world:RunWorld)=>void; agentSnapshot?:AgentSnapshot; onDataChanged?:()=>void; agentError?:string }) {
   const locale = useLocale();
-  const [mode, setMode] = useState<QueueMode>("make");
+  const [mode, setMode] = useState<QueueMode>(initialQueueMode || "make");
+  useEffect(() => { if (initialQueueMode) setMode(initialQueueMode); }, [initialQueueMode]);
   const [projectView, setProjectView] = useState<ProjectView>("pipeline");
   const [teamView, setTeamView] = useState<TeamView>("allocation");
   const [form, setForm] = useState<{ id: string; kind: "delegate" | "date" | "drop" } | null>(null);
@@ -251,6 +264,7 @@ export function RunDeskView({ workspaceId, user, tab, onTab, onBack, rows, contr
   }, []);
 
   useEffect(() => {
+    if (embedded) return;
     const onKey = (event: KeyboardEvent) => {
       if (!event.defaultPrevented && !(event.target as HTMLElement)?.closest("dialog") && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -259,7 +273,7 @@ export function RunDeskView({ workspaceId, user, tab, onTab, onBack, rows, contr
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [embedded]);
 
   const worldItems = items.filter((item) => item.world === world);
   const visibleItems = worldItems.filter((item) => matches(item, query));
@@ -353,10 +367,10 @@ export function RunDeskView({ workspaceId, user, tab, onTab, onBack, rows, contr
             )}
           </div>
           <div className="cr-tools">
-            <button aria-label={t("Search")} aria-keyshortcuts="Meta+K Control+K" className="cr-tool cr-command-trigger" onClick={() => setSearchOpen(true)} type="button">{t("Search")} <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd></button>
+            <button aria-label={t("Search")} aria-keyshortcuts={embedded ? undefined : "Meta+K Control+K"} className="cr-tool cr-command-trigger" onClick={() => setSearchOpen(true)} type="button">{t("Search")}{!embedded && <> <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd></>}</button>
             <button className="cr-tool" onClick={() => setManifestoOpen(true)} type="button">{t("Manifesto")}</button>
             <button className="cr-tool" onClick={() => setValidationOpen(true)} type="button">{t("Data & validation")}</button>
-            <button className="cr-avatar" onClick={onBack} title={t("Certo Work")} type="button">{initials(user.displayName)}</button>
+            {!embedded && <button className="cr-avatar" onClick={onBack} title={t("Certo Work")} type="button">{initials(user.displayName)}</button>}
           </div>
         </div>
         <RunTabs className="cr-tabs" label={t("Run navigation")} value={tab} onChange={onTab} panelId="cr-main-panel"

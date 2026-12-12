@@ -65,3 +65,17 @@ assert.deepEqual(saved.createdAt, legacy.createdAt);
 assert.deepEqual(saved.runOutcome, done.runOutcome);
 assert.deepEqual(saved.status, done.status);
 console.log("Certo Run rules: verified owner can complete native and legacy work items; unrelated access and malformed writes remain denied.");
+
+const focusPath = `dayPlanSettings/${owner}/focus/${workspace}`;
+const priorities = (...ids) => ({ date: str("2026-12-12"), ids: { arrayValue: { values: ids.map(str) } } });
+await patch(focusPath, verified, priorities("epic-a", "feature-b", "pbi-c"), 200, false);
+await patch(focusPath, verified, priorities("epic-a", "feature-b", "pbi-c", "subtask-d"), 403, false);
+await patch(focusPath, verified, priorities("epic-a", "epic-a"), 403, false);
+await patch(focusPath, verified, { ...priorities("epic-a"), title: str("Do not store titles here") }, 403, false);
+await patch(focusPath, unverified, priorities("epic-a"), 403, false);
+await patch(focusPath, peer, priorities("epic-a"), 403, false);
+await patch(`dayPlanSettings/${owner}/focus/other-workspace`, verified, priorities("epic-a"), 403, false);
+const getFocus = (auth) => fetch(`${base}/${focusPath}`, { headers: { authorization: `Bearer ${auth}` } });
+assert.equal((await getFocus(peer)).status, 403);
+assert.equal((await getFocus(verified)).status, 200);
+console.log("My Work Focus rules: owner only, workspace isolation, and at most three unique IDs.");

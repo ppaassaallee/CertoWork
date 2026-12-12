@@ -15,13 +15,14 @@ test("Run route, navigation and writes enforce private rollout", () => {
   const shell = readFileSync("src/components/DelivereeWorkspace.tsx", "utf8");
   const navigation = readFileSync("src/features/shell/WorkspaceNavigation.tsx", "utf8");
   assert.match(shell, /runAllowed = canUseCertoRun\(user\)/);
-  assert.match(shell, /centerView === "run" && !runAllowed/);
+  assert.match(shell, /focusRoute && !runAllowed/);
   assert.match(shell, /canManageMembers/); // Workspace role remains separate, not a Run grant.
-  assert.match(shell, /<WorkspaceNavigation[\s\S]*?runAllowed=\{runAllowed\}/);
-  assert.match(navigation, /runAllowed &&[\s\S]*?link\("certo-run"\)/);
+  assert.match(shell, /runAllowed && focusRoute && workspace && user/);
+  assert.doesNotMatch(navigation, /link\("certo-run"\)/);
   const rules = readFileSync("firestore.rules", "utf8");
   assert.match(rules, /request.auth.token.email_verified == true/);
   assert.match(rules, /canMutateRunRecord\(resource.data\) && canMutateRunRecord\(incoming\(\)\)/);
+  assert.match(rules, /match \/dayPlanSettings\/\{uid\}\/focus\/\{workspaceId\}[\s\S]*?canUseCertoRun\(\) && request.auth.uid == uid && isWorkspaceParticipant\(workspaceId\)/);
 });
 test("generic MCP tokens cannot fetch Run items by ID", async () => {
   const repo = {

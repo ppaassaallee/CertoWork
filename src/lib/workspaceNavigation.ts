@@ -11,7 +11,6 @@ export const WORKSPACE_DESTINATIONS = {
   requests: { path: "/requests", en: "Requests", es: "Solicitudes" },
   approvals: { path: "/approvals", en: "Approvals", es: "Aprobaciones" },
   rutinas: { path: "/rutinas", en: "Routines", es: "Rutinas" },
-  "certo-run": { path: "/run", en: "Certo Run", es: "Certo Run" },
   relationships: { path: "/relationships", en: "Relationships", es: "Relaciones" },
   costs: { path: "/projects?view=economics", en: "Costs", es: "Costos" },
   invoices: { path: "/invoices", en: "Invoices", es: "Facturas" },
@@ -76,7 +75,7 @@ export function activeWorkspaceDestination(
     case "more":
       return lens.section === "workspace" ? "settings" : null;
     case "certo-run":
-      return runAllowed ? "certo-run" : null;
+      return runAllowed ? "my-work" : null;
     default:
       return null;
   }

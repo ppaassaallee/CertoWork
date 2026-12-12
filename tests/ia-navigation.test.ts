@@ -183,7 +183,8 @@ test("each deep link belongs to one navigation destination", () => {
   assert.equal(here("/projects", "?view=economics"), "projects");
   assert.equal(here("/projects", "?view=economics", { canViewFinance: true }), "costs");
   assert.equal(here("/run/week"), null);
-  assert.equal(here("/run/week", "", { runAllowed: true }), "certo-run");
+  assert.equal(here("/run/week", "", { runAllowed: true }), "my-work");
+  assert.equal(here("/my-work/focus", "?history=queue", { runAllowed: true }), "my-work");
 });
 
 test("project breadcrumb walks Workspace, Projects, then the project", () => {

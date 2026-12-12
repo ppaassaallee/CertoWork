@@ -2257,6 +2257,20 @@ service cloud.firestore {
     match /dayPlanSettings/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+    match /dayPlanSettings/{uid}/focus/{workspaceId} {
+      function ownsFocus() {
+        return canUseCertoRun() && request.auth.uid == uid && isWorkspaceParticipant(workspaceId);
+      }
+      allow get: if ownsFocus();
+      allow create, update: if ownsFocus()
+        && incoming().keys().hasOnly(['date', 'ids'])
+        && incoming().date is string && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && incoming().ids is list && incoming().ids.size() <= 3
+        && (incoming().ids.size() < 1 || (incoming().ids[0] is string && isValidId(incoming().ids[0])))
+        && (incoming().ids.size() < 2 || (incoming().ids[1] is string && isValidId(incoming().ids[1])))
+        && (incoming().ids.size() < 3 || (incoming().ids[2] is string && isValidId(incoming().ids[2])))
+        && incoming().ids.toSet().size() == incoming().ids.size();
+    }
 
     // Daily Brief (ref-2026-09). Prefer Cloud Function writes; own-uid client write allowed until CF deploy.
     match /briefs/{briefId} {
