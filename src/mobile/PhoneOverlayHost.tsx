@@ -17,6 +17,7 @@ import { useDailyPlanEnabled } from "../features/dailyPlan";
 import type { ReactNode } from "react";
 import "./phone-shell.css";
 import "./ui/mobile-ui.css";
+import { StartWorkingButton } from "../features/start-working/StartWorkingButton";
 
 export function PhoneOverlayHost({
   pathname,
@@ -46,6 +47,7 @@ export function PhoneOverlayHost({
   navigationOpen,
   onOpenNavigation,
   onOpenOdysseus,
+  onStartWorking,
   onOpenItem,
   onOpenProject,
   onOpenNote,
@@ -102,6 +104,7 @@ export function PhoneOverlayHost({
   navigationOpen?: boolean;
   onOpenNavigation?: () => void;
   onOpenOdysseus: (prompt?: string) => void;
+  onStartWorking?: (projectId?: string, title?: string) => void;
   onOpenItem: (id: string) => void;
   onOpenProject: (id: string) => void;
   onOpenNote: (id: string) => void;
@@ -236,6 +239,11 @@ export function PhoneOverlayHost({
           pathname={pathname}
         />
         <div className="m-phone-main">
+          {onStartWorking && (isMyWork || (isProjectDetail && detailProject)) && (
+            <div className="m-phone-pad">
+              <StartWorkingButton onClick={() => onStartWorking(isProjectDetail ? detailProject?.id : undefined, isProjectDetail ? detailProject?.title : undefined)} />
+            </div>
+          )}
           {isHome ? (
             <PhoneHome
               dueTodayCount={dueTodayCount}
