@@ -17,6 +17,31 @@ test.beforeEach(async ({ page }) => {
   );
   await page.goto("/tests/project-delete/harness.html");
 });
+
+test("Projects Default groups by project type while an ungrouped personal view is preserved", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("fixture-projects", JSON.stringify([
+    { id: "client", title: "Client project", status: "active", workCategory: "Client Delivery", workspaceId: "fixture", userId: "me" },
+    { id: "uncategorized", title: "Uncategorized project", status: "active", workspaceId: "fixture", userId: "me" },
+  ])));
+  await page.reload();
+  const list = page.getByTestId("projects-asana-list");
+  const groupControl = page.getByTestId("views-group");
+  await expect(groupControl).toContainText("Project type");
+  await expect(list.getByRole("heading", { name: "Client Delivery 1 project" })).toBeVisible();
+  await expect(list.getByRole("heading", { name: "Unclassified 1 project" })).toBeVisible();
+  await groupControl.click();
+  const editor = page.getByTestId("views-customizer");
+  await expect(editor.getByRole("combobox")).toHaveValue("project_type");
+  await editor.getByRole("combobox").selectOption("");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByRole("button", { name: "My view", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(list.getByTestId("view-group-block")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "My view", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(list.getByTestId("view-group-block")).toHaveCount(0);
+  await page.getByRole("button", { name: "Default", exact: true }).click();
+  await expect(list.getByRole("heading", { name: "Client Delivery 1 project" })).toBeVisible();
+});
 test("default and Clear all hide deleted; acknowledged soft deletion stays removed on refresh; restore works", async ({
   page,
 }) => {
