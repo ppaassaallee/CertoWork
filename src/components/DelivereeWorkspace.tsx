@@ -237,7 +237,12 @@ import {
 import { stripUndefinedValues } from "../lib/projectFinance";
 import { prepareTaskCreatePayload, prepareItemWrite } from "../lib/firestorePayload";
 import { canonicalTagIds } from "../lib/tagging";
-import { blockDoneWithOpenChildren, isMovingToDone } from "../lib/closeGuard";
+import { blockDoneWithOpenChildren, isMovingToDone, unfinishedDescendants } from "../lib/closeGuard";
+import { StartWorkingButton } from "../features/start-working/StartWorkingButton";
+import type { FocusChange } from "../features/start-working/StartWorking";
+import { focusEligible, followUpPatch, noteText, type FocusWorkItem } from "../features/start-working/model";
+import { getTodayKey } from "../features/dailyPlan/dateKeys";
+import { isRemovedWorkItem } from "../lib/itemRemoval";
 import { bindItemHistoryWriter, pushEdit, recordItemEdit } from "../lib/editHistory";
 import { UndoToast } from "./UndoToast";
 import { CloseGuardDialog } from "./CloseGuardDialog";
@@ -340,6 +345,7 @@ const CertoRunDeskLazy = lazy(() =>
 const WorkFocusLazy = lazy(() =>
   import("../features/work-focus/WorkFocus").then((mod) => ({ default: mod.WorkFocus })),
 );
+const StartWorkingDialogLazy = lazy(() => import("../features/start-working/StartWorking").then(module => ({ default: module.StartWorkingDialog })));
 const QuickWorkLazy = lazy(() =>
   import("../features/quick-work/QuickWork").then((mod) => ({ default: mod.QuickWork })),
 );
@@ -632,6 +638,7 @@ export function DelivereeWorkspace() {
   );
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [startWorkScope, setStartWorkScope] = useState<{ workspaceId: string; userId: string; projectId: string; label: string } | null>(null);
   // Routes own task arrays on home / portfolio / project. Shell keeps projects
   // for chrome (sidebar) except on portfolio where ProjectsRoute owns both.
   const shellNeedsProjectArray =
@@ -652,7 +659,7 @@ export function DelivereeWorkspace() {
     },
     [],
   );
-  const tasks = useTasksWhen(shellNeedsTaskArray) as any[];
+  const tasks = useTasksWhen(shellNeedsTaskArray || Boolean(startWorkScope)) as any[];
   const runAllowed = canUseCertoRun(user);
   const focusRoute = lens.kind === "my-work" && lens.section === "focus";
   const quickRoute = lens.kind === "my-work" && lens.section === "quick";
@@ -2034,7 +2041,7 @@ export function DelivereeWorkspace() {
     workspaceId: workspace?.id,
     items: dayPlanScoreItems,
   });
-  const { events: calendarEventsForAi } = useCalendarEvents();
+  const { events: calendarEventsForAi, accounts: startWorkCalendarAccounts } = useCalendarEvents();
   const dayLocale = getLocale() === "es" ? "es" : "en";
   const keyItemTitle = useMemo(() => {
     if (!dayPlan.plan?.keyItemId) return null;
@@ -7131,6 +7138,54 @@ export function DelivereeWorkspace() {
     workspaceRecords,
   ]);
 
+  const startWork = (projectId = "", label = "") => {
+    if (user && workspace) setStartWorkScope({ workspaceId: workspace.id, userId: user.uid, projectId, label });
+  };
+  const activeStartWork = startWorkScope && user?.uid === startWorkScope.userId && workspace?.id === startWorkScope.workspaceId
+    ? startWorkScope : null;
+  const isInFocusScope = (item: FocusWorkItem) => Boolean(activeStartWork
+    && item.workspaceId === activeStartWork.workspaceId && !isCertoRunItem(item)
+    && (activeStartWork.projectId ? item.projectId === activeStartWork.projectId : isMyWorkItem(item, personalActor, workspaceMembers)));
+  const applyFocusChange = async (itemId: string, change: FocusChange) => {
+    const scopeError = tr("This item is no longer in this focus session.", "Este ítem ya no está dentro de esta sesión de enfoque.");
+    const failure = tr("Could not confirm the save. Check the item before trying again.", "No se pudo confirmar el guardado. Revisa el ítem antes de reintentar.");
+    if (!activeStartWork || !user || !tasks.some(item => item.id === itemId && isInFocusScope(item))) throw new Error(scopeError);
+    const ref = doc(db, "tasks", itemId);
+    const snap = await getDoc(ref);
+    const item = { ...snap.data(), id: snap.id } as FocusWorkItem;
+    if (!snap.exists() || !isInFocusScope(item) || isRemovedWorkItem(item)) throw new Error(scopeError);
+    if (change.kind === "status") {
+      if (!focusEligible(item) || !["in_progress", "blocked", "done"].includes(change.value)) throw new Error(scopeError);
+      if (change.value === "done" && unfinishedDescendants(item, getTasksSnapshot()).length) {
+        throw new Error(tr("Finish the open child items first.", "Primero termina los ítems hijos pendientes."));
+      }
+      await updateProjectTask(item.id, { status: change.value, ...(change.value === "done" ? { completedAt: new Date().toISOString() } : {}) });
+    } else if (change.kind === "followUp") {
+      const title = noteText(change.value, 160);
+      if (!title || !await addProjectTask(String(item.projectId || ""), title, "backlog", followUpPatch(item))) throw new Error(failure);
+    } else {
+      const text = noteText(change.value, 900);
+      if (!text) throw new Error(failure);
+      await updateDoc(ref, prepareItemWrite({
+        comments: arrayUnion({ id: crypto.randomUUID(), at: new Date().toISOString(), author: user.displayName || user.email || tr("Me", "Yo"), text }),
+        updatedAt: serverTimestamp(),
+      }));
+    }
+  };
+  const requestFocusSuggestion = async (kind: "focus_plan" | "focus_progress", text: string, context: object, signal: AbortSignal) => {
+    if (!activeStartWork || !user) throw new Error("No active focus session.");
+    const token = await user.getIdToken();
+    const response = await fetch("/api/certo/rewrite", {
+      method: "POST", signal,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: activeStartWork.userId, workspaceId: activeStartWork.workspaceId, fieldKind: kind, text, context }),
+    });
+    const body = await response.json();
+    if (!response.ok || !body.suggestion) throw new Error("Focus suggestions are unavailable.");
+    return body.suggestion;
+  };
+  const startWorkSessionKey = activeStartWork ? JSON.stringify(["certo-focus-v1", activeStartWork.userId, activeStartWork.workspaceId, getTodayKey(), activeStartWork.projectId]) : "";
+
   const workPane = (
     <div className={`do-shell ${sidebarCollapsed && !mobileCore ? "is-sidebar-collapsed" : ""} ${mobileCore ? "is-mobile-core" : ""} ${showPhoneOverlay ? "is-phone-shell" : ""} ${panel === "settings" || panel === "workspace" ? "is-admin-page" : ""}`}>
       {shortcutHelpOpen ? (
@@ -8739,6 +8794,7 @@ export function DelivereeWorkspace() {
                   ]}
                   label={tr("My Work views", "Vistas de Mi trabajo")}
                 />
+                {user && workspace && <StartWorkingButton onClick={() => startWork()} />}
                 {!focusRoute && !quickRoute && !dailyPlanEnabled && isOverviewEnabled() && (
                   <button aria-pressed={showMyWorkOverview} className="cw-btn cw-btn-ghost cw-btn-sm" onClick={() => setShowMyWorkOverview((visible) => !visible)} type="button">
                     {tr("Overview", "Resumen")}
@@ -9357,6 +9413,7 @@ export function DelivereeWorkspace() {
               currentUser={user}
               canViewFinance={canViewFinance}
               initialTab={projectConsoleInitialTab}
+              onStartWorking={startWork}
               knowledgeItems={knowledgeItems}
               onAddDocument={(payload: any) =>
                 addProjectDocument(
@@ -9760,6 +9817,7 @@ export function DelivereeWorkspace() {
 
       {showPhoneOverlay ? (
         <PhoneOverlayHost
+          onStartWorking={startWork}
           dailyPlanSlot={
             dailyPlanEnabled ? (
               <DailyPlanOverlay
@@ -10081,6 +10139,7 @@ export function DelivereeWorkspace() {
                 projectId={String(resolvedConsoleProject?.id || projectConsoleId)}
                 conversationId={conversationId}
                 costTemplates={costTemplates}
+                onStartWorking={startWork}
                 knowledgeItems={knowledgeItems}
                 onAddRisk={(title: any, patch: any) =>
                   addProjectRisk(
@@ -11554,6 +11613,19 @@ export function DelivereeWorkspace() {
 
   return (
     <RoutineHostProvider>
+      {activeStartWork && !onCollab && <Suspense fallback={null}>
+        <StartWorkingDialogLazy
+          key={startWorkSessionKey}
+          sessionKey={startWorkSessionKey}
+          scopeLabel={activeStartWork.label || (activeStartWork.projectId ? tr("Project", "Proyecto") : tr("My Work", "Mi trabajo"))}
+          items={tasks.filter(isInFocusScope)}
+          events={calendarEventsForAi}
+          calendarConnected={startWorkCalendarAccounts.length > 0}
+          request={requestFocusSuggestion}
+          onApply={applyFocusChange}
+          onClose={() => setStartWorkScope(null)}
+        />
+      </Suspense>}
       {workOpened ? (
         <div aria-hidden={onCollab} className="do-product-pane" hidden={onCollab}>
           {workPane}

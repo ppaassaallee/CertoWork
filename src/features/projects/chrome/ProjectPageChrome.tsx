@@ -39,6 +39,7 @@ import { workItemTypeLabel } from "../../../lib/workItemTypeLabels";
 import { checklistItems, checklistProgress } from "../../../lib/kanbanFeatures";
 import { notionEstimateHours } from "../../../lib/notionProjectTable";
 import { isOverviewEnabled } from "../../overview/overviewFlag";
+import { StartWorkingButton } from "../../start-working/StartWorkingButton";
 
 export type ProjectViewId =
   | WorkItemsViewMode
@@ -246,6 +247,7 @@ type ProjectPageHeaderProps = {
   moreMenu: ReactNode;
   titleEditor: ReactNode;
   onOpenRoutine?: () => void;
+  onStartWorking?: () => void;
 };
 
 export function ProjectPageHeader({
@@ -258,6 +260,7 @@ export function ProjectPageHeader({
   moreMenu,
   titleEditor,
   onOpenRoutine,
+  onStartWorking,
 }: ProjectPageHeaderProps) {
   const locale = useLocale();
   const [descExpanded, setDescExpanded] = useState(false);
@@ -358,6 +361,7 @@ export function ProjectPageHeader({
       </div>
 
       <div className="do-project-page-header-aside">
+        {onStartWorking && <StartWorkingButton onClick={onStartWorking} />}
         <span className={`do-project-health-chip is-${healthTone}`}>{localize(locale, healthLabel, ({ "On track": "En curso", "At risk": "En riesgo", "Blocked": "Bloqueado" } as Record<string, string>)[healthLabel] || healthLabel)}</span>
         {onOpenRoutine ? (
           <button

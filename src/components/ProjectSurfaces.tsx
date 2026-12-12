@@ -1341,12 +1341,14 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
   workspaceTables = [],
   onOpenTable,
   onCreateTableForProject,
+  onStartWorking,
 }: {
   project: any;
   tasks: any[];
   milestones: any[];
   risks: any[];
   documents: any[];
+  onStartWorking?: (projectId: string, title: string) => void;
   workspaceMembers?: AssignmentMember[];
   workspaceTeams?: Array<{
     id: string;
@@ -1765,6 +1767,7 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
       </datalist>
 
       <ProjectPageHeader
+        onStartWorking={onStartWorking ? () => onStartWorking(String(project.id), projectDisplayName(project)) : undefined}
         description={String(project.description || project.outcome || project.objective || "").trim()}
         healthLabel={projectHealthLabel(currentHealth)}
         healthTone={healthToStatus(currentHealth)}
