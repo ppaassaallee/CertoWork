@@ -21,10 +21,10 @@ test("mobile core keeps Home, My Work, Projects, and Notes", () => {
 });
 
 test("mobile uses responsive routes instead of substituting Home for unsupported overlays", () => {
-  for (const path of ["/agents", "/approvals", "/feedback", "/invoices", "/workspace", "/settings", "/more/warroom", "/work/projects/abc/strategy", "/my-work", "/requests/waiting", "/team-work/planning", "/run/week", "/costs"]) {
+  for (const path of ["/agents", "/approvals", "/feedback", "/invoices", "/workspace", "/settings", "/more/warroom", "/work/projects/abc/strategy", "/projects", "/my-work", "/requests/waiting", "/team-work/planning", "/run/week", "/costs"]) {
     assert.equal(usesPhoneHomeLayout(path), false, path);
   }
-  for (const path of ["/home", "/inbox", "/projects", "/work/projects/abc", "/notes"]) {
+  for (const path of ["/home", "/inbox", "/work/projects/abc", "/notes"]) {
     assert.equal(usesPhoneHomeLayout(path), true, path);
   }
   assert.equal(usesPhoneHomeLayout("/notes", "?note=note-42"), false);

@@ -970,12 +970,15 @@ export function DelivereeWorkspace() {
   const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(() =>
     itemIdFromSearch(typeof window === "undefined" ? "" : window.location.search),
   );
+  const [groupedMyWork, setGroupedMyWork] = useState(false);
   const [recentItemIds, setRecentItemIds] = useState<string[]>(() => readRecentItemIds());
   const portfolioViewFromUrl = useMemo(() => {
     const params = new URLSearchParams(location.search);
     if (params.get("view") === "economics" || params.has("financeLine")) {
       return "economics" as const;
     }
+    if (params.get("view") === "dashboard") return "dashboard" as const;
+    if (params.get("view") === "list") return "overview" as const;
     if (
       location.pathname.replace(/\/+$/, "") === "/finance" ||
       location.pathname.replace(/\/+$/, "") === "/costs" ||
@@ -983,7 +986,7 @@ export function DelivereeWorkspace() {
     ) {
       return "economics" as const;
     }
-    return undefined;
+    return "overview" as const;
   }, [location.pathname, location.search]);
   const highlightFinanceLineIdFromUrl = useMemo(() => {
     if (typeof window === "undefined") return null;
@@ -8178,6 +8181,7 @@ export function DelivereeWorkspace() {
         {selectedWorkItem && showsWorkspaceItemDialog(lens, {
           home: centerView === "conversation" && !isFocusedConversation && isItemModalV2Enabled(),
           focusAllowed: runAllowed, history: !!historyTab,
+          groupedMyWork,
           workspaceItem: !!workspace?.id && selectedWorkItem.workspaceId === workspace.id && !isCertoRunItem(selectedWorkItem),
         }) && createPortal(
           <ItemModal
@@ -8853,6 +8857,7 @@ export function DelivereeWorkspace() {
                   actorId={user?.uid || ""}
                   actorMemberId={personalActor.memberId || null}
                   compact
+                  onGroupedListChange={setGroupedMyWork}
                   ctxExtras={{
                     navigate: (to) => navigate(to),
                     openOdysseus: (scope) => {
@@ -8945,6 +8950,7 @@ export function DelivereeWorkspace() {
               actorEmail={user?.email || ""}
               actorId={user?.uid || ""}
               actorMemberId={personalActor.memberId || null}
+              onGroupedListChange={setGroupedMyWork}
               ctxExtras={{
                 navigate: (to: string) => navigate(to),
                 openOdysseus: (scope: { entityType?: string; entityId: string }) => {
@@ -9306,7 +9312,7 @@ export function DelivereeWorkspace() {
               if (next === "economics") {
                 params.set("view", "economics");
               } else {
-                params.delete("view");
+                params.set("view", next === "dashboard" ? "dashboard" : "list");
                 params.delete("financeLine");
               }
               const path =
@@ -9321,8 +9327,7 @@ export function DelivereeWorkspace() {
             }}
             onOpenProject={openProjectRecord}
             onOpenWorkItem={(taskId) => {
-              setSelectedWorkItemId(taskId);
-              navigate("/my-work");
+              navigate(`/my-work${searchWithItem("", taskId)}`);
             }}
             onUpdateProject={updateProject}
             onNotice={setNotice}

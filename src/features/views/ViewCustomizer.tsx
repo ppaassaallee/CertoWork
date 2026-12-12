@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EntityAdapter, FilterRule, SavedView } from "../../lib/views/types";
 import { t } from "../../lib/i18n";
 import { applyPendingFilter } from "../../lib/views/filterDraft";
@@ -52,6 +52,21 @@ export function ViewCustomizer<Row>({
   const [filterOp, setFilterOp] = useState<FilterRule["op"]>("contains");
   const [filterValue, setFilterValue] = useState("");
   const [filterDirty, setFilterDirty] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const opener = document.activeElement;
+    const firstField = panel.querySelector<HTMLElement>("select:not(:disabled), input:not(:disabled), textarea:not(:disabled)");
+    (firstField || panel.querySelector("button"))?.focus({ preventScroll: true });
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected &&
+        (panel.contains(document.activeElement) || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (open) { setDraft(view); setFilterDirty(false); setFilterValue(""); }
@@ -150,7 +165,7 @@ export function ViewCustomizer<Row>({
   };
 
   return (
-    <aside aria-label={t(`views.${section}`)} className="cw-views-customizer" data-testid="views-customizer">
+    <aside ref={panelRef} aria-label={t(`views.${section}`)} className="cw-views-customizer" data-testid="views-customizer">
       <header>
         <strong>{t(`views.${section}`)}</strong>
         <button onClick={onClose} type="button">

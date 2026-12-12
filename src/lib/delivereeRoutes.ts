@@ -34,10 +34,11 @@ export function runHistoryQueue(search: string): "decide" | "owed" | undefined {
   const mode = new URLSearchParams(search).get("queue");
   return mode === "decide" || mode === "owed" ? mode : undefined;
 }
-export function showsWorkspaceItemDialog(lens: DelivereeLens, options: { home: boolean; focusAllowed: boolean; history: boolean; workspaceItem: boolean }) {
+export function showsWorkspaceItemDialog(lens: DelivereeLens, options: { home: boolean; focusAllowed: boolean; history: boolean; workspaceItem: boolean; groupedMyWork?: boolean }) {
   if (lens.kind === "home") return options.home;
   if (lens.kind !== "my-work" || !options.workspaceItem) return false;
-  return lens.section === "quick" || (lens.section === "focus" && options.focusAllowed && !options.history);
+  return lens.section === "quick" || (lens.section === "focus" && options.focusAllowed && !options.history)
+    || (lens.section !== "focus" && options.groupedMyWork === true);
 }
 
 export type DelivereeLens =

@@ -17,6 +17,7 @@ import { nextFocusIds } from "../../src/features/work-focus/model";
 import type { FocusItem } from "../../src/features/work-focus/model";
 import { QuickWork } from "../../src/features/quick-work/QuickWork";
 import { ItemModal } from "../../src/features/items/ItemModal";
+import { GroupedItemsList } from "../../src/features/lists/GroupedItemsList";
 import "../../src/index.css";
 import "../../src/mobile/ui/mobile-ui.css";
 import "../../src/mobile/phone-shell.css";
@@ -58,6 +59,7 @@ function Fixture() {
   const allowRun = new URLSearchParams(location.search).get("role") === "run-fixture";
   const active = activeWorkspaceDestination(lens, search, { runAllowed: allowRun });
   const detail = [...quickItems, ...focusItems].find(item => item.id === openDetail);
+  const groupedMyWork = lens.kind === "my-work" && new URLSearchParams(search).has("grouped");
   return (
     <div className={`do-shell ${phone ? "is-mobile-core" : ""} ${usePhone ? "is-phone-shell" : ""}`}>
       <aside className={`do-sidebar ${navOpen ? "is-open" : ""}`} id="workspace-sidebar">
@@ -90,7 +92,9 @@ function Fixture() {
             {phone && <button type="button" onClick={() => setNavOpen(true)}>Open navigation</button>}
             <span>Northwind Studio · {active || "Workspace"}</span>
           </header>
-          {lens.kind === "my-work" && lens.section === "quick" ? (
+          {groupedMyWork ? (
+            <GroupedItemsList items={[{ id:"pbi", title:"Account setup", status:"Backlog" }]} onOpen={setOpenDetail} onComplete={setSent} />
+          ) : lens.kind === "my-work" && lens.section === "quick" ? (
             <div className="do-my-work-shell"><div className="do-work-focus-content">
               <QuickWork workspaceId="w" items={quickItems} tags={[]} onOpen={setOpenDetail}
                 onCreate={async (title, patch) => {
@@ -161,7 +165,7 @@ function Fixture() {
             ]} label="Saved views" />
           ) : <h1>{lens.kind === "certo-run" && !allowRun ? "Module unavailable" : `Route fixture: ${pathname}`}</h1>}
           <output data-testid="sent-reply">{sent}</output>
-          {detail && showsWorkspaceItemDialog(lens, { home:false, focusAllowed:allowRun, history:false, workspaceItem:detail.workspaceId === "w" }) &&
+          {detail && showsWorkspaceItemDialog(lens, { home:false, focusAllowed:allowRun, history:false, groupedMyWork, workspaceItem:detail.workspaceId === "w" }) &&
             <ItemModal item={detail} projects={[]} tasks={[...quickItems, ...focusItems]} tags={[]} workspaceMembers={[]} sprints={[]}
               layout="panel" onClose={() => setOpenDetail("")} parentEditor={<span />} onArchive={none} onChangeType={none} onUpdateTask={none} />}
         </main>

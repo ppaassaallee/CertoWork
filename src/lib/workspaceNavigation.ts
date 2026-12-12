@@ -89,7 +89,6 @@ export function usesPhoneHomeLayout(pathname: string, search = "") {
   if (search) return false;
   return (
     lens.kind === "notes" ||
-    (lens.kind === "work" && lens.section === "portfolio" && !/^(\/finance|\/costs|\/financials)\/?$/.test(pathname)) ||
     (lens.kind === "project" && lens.tab === "overview")
   );
 }
