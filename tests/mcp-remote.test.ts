@@ -16,6 +16,52 @@ import {
 
 const NOW = Date.parse("2026-10-16T12:00:00.000Z");
 
+test("leaf delete skips workspace scans and is idempotent after a lost commit response", async () => {
+  const repo = seed();
+  const issued = await tokenFor(repo, "read-write");
+  const { token } = await authenticateMcp(repo, `Bearer ${issued.token}`, NOW);
+  repo.state.items.push({ id: "leaf", title: "Old", workspaceId: "w1", status: "backlog" });
+  repo.listItems = async () => { throw new Error("unexpected workspace scan"); };
+  const save = repo.saveBulkItems;
+  let attempts = 0;
+  repo.saveBulkItems = async (patches, audits) => {
+    attempts++;
+    await save(patches, audits);
+    throw new McpError("bulk_write_failed", "Lost response", 503);
+  };
+  const args = { workspace_id: "w1", item_id: "leaf" };
+  const result = await executeTool(repo, token, "delete_item", args, NOW);
+  assert.deepEqual(result.removed, ["leaf"]);
+  const repeat = await executeTool(repo, token, "delete_item", args, NOW + 1000);
+  assert.equal(repeat.already_deleted, true);
+  assert.deepEqual(repeat.removed, []);
+  assert.equal(repeat.recoverable_until, result.recoverable_until);
+  assert.equal(attempts, 1);
+  assert.equal(repo.state.audits.filter(row => row.action === "delete_item").length, 1);
+});
+
+test("a failed cascade leaves every item live; a successful cascade saves one batch", async () => {
+  const repo = seed();
+  const issued = await tokenFor(repo, "read-write");
+  const { token } = await authenticateMcp(repo, `Bearer ${issued.token}`, NOW);
+  repo.state.items.push(
+    { id: "parent", title: "Old parent", workspaceId: "w1", status: "backlog" },
+    { id: "child", title: "Old child", workspaceId: "w1", status: "backlog", parentId: "parent" },
+  );
+  const args = { workspace_id: "w1", item_id: "parent", cascade: true };
+  const save = repo.saveBulkItems;
+  repo.saveBulkItems = async () => { throw new McpError("bulk_write_failed", "Unavailable", 503); };
+  await assert.rejects(() => executeTool(repo, token, "delete_item", args, NOW), { code: "bulk_write_failed" });
+  assert.deepEqual(repo.state.items.map(item => item.status), ["backlog", "backlog"]);
+  assert.equal(repo.state.audits.filter(row => row.action === "delete_item").length, 0);
+  let writes = 0;
+  repo.saveBulkItems = async (patches, audits) => { writes++; await save(patches, audits); };
+  const result = await executeTool(repo, token, "delete_item", args, NOW);
+  assert.deepEqual(result.removed, ["parent", "child"]);
+  assert.equal(writes, 1);
+  assert.equal(repo.state.audits.filter(row => row.action === "delete_item").length, 2);
+});
+
 function seed() {
   const repo = createMemoryMcpRepo();
   repo.state.workspaces.push(

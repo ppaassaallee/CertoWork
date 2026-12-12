@@ -15,7 +15,7 @@ const TOKENS = "mcp_api_tokens";
 const AUDITS = "mcp_audit_events";
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const MCP_EXTERNAL_BUDGET = 45; // Below the 50-external-subrequest Worker floor.
-const BUDGETED_TOOLS = new Set(["bulk_update", "create_item", "add_subtask", "list_items"]);
+const BUDGETED_TOOLS = new Set(["bulk_update", "create_item", "add_subtask", "list_items", "delete_item"]);
 
 function isTransientRead(error) {
   return RETRYABLE_STATUS.has(error?.upstreamStatus)
@@ -152,6 +152,16 @@ export function createWorkerMcpRepo(env, ctx, toolName) {
     },
     listItems(workspaceId) {
       return queryEqual(env, "tasks", "workspaceId", workspaceId, ITEM_FETCH_CAP);
+    },
+    listDirectChildren(workspaceId, parentId) {
+      return readQuery(env, {
+        from: [{ collectionId: "tasks" }],
+        where: { compositeFilter: { op: "AND", filters: [equalFilter("workspaceId", workspaceId), equalFilter("parentId", parentId)] } },
+        limit: ITEM_FETCH_CAP,
+      });
+    },
+    async hasAudit(auditId) {
+      return Boolean(await readDocument(env, AUDITS, auditId));
     },
     getItem(itemId) {
       return readDocument(env, "tasks", itemId);

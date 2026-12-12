@@ -499,8 +499,11 @@ function childrenOf(items, parentId) {
 
 function descendants(items, rootId) {
   const out = [];
+  const seen = new Set([rootId]);
   const walk = (parentId) => {
     for (const child of items.filter((item) => text(item.parentId) === parentId)) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
       out.push(child);
       walk(child.id);
     }
@@ -1322,35 +1325,64 @@ async function trashCopy(current, now) {
 async function deleteItem(repo, token, args, now) {
   requireDelete(token);
   const workspaceId = await requireWorkspace(repo, token, args.workspace_id);
-  const items = await workspaceItems(repo, workspaceId);
   const current = await requireItem(repo, workspaceId, args.item_id);
-  const liveChildren = childrenOf(items, current.id);
-  if (liveChildren.length && args.cascade !== true) {
+  const cascade = args.cascade === true;
+  const full = args.verbose === true;
+  const workspaceName = (await repo.getWorkspace(workspaceId))?.name || workspaceId;
+  const result = (item, removed, extra = {}) => ({
+    workspace_id: workspaceId, workspace_name: workspaceName, deleted: true, cascade,
+    removed, recoverable_until: item.purgeAfter || null, item: mutationSummary(item, false), ...extra,
+  });
+  if (isDeleted(current)) {
+    if (text(current.status) === "deleted" || current.deletedAt) return result(current, [], { already_deleted: true });
+    throw new McpError("already_deleted", "This item is archived.", 409);
+  }
+  const readFull = cascade || full || typeof repo.listDirectChildren !== "function";
+  const rows = readFull ? await repo.listItems(workspaceId) : await repo.listDirectChildren(workspaceId, current.id);
+  if (rows.length >= ITEM_FETCH_CAP) {
+    throw new McpError("delete_scope_too_large", "The deletion scope is too large to verify. Delete a smaller branch first; nothing was applied.", 413);
+  }
+  const items = rows.filter(item => text(item.workspaceId) === workspaceId && !text(item.runWorld));
+  if (!cascade && childrenOf(items, current.id).length) {
     throw new McpError("has_children", "Delete or move the child items first, or pass cascade true.", 409);
   }
-  if (isDeleted(current)) {
-    throw new McpError("already_deleted", "This item is already in the trash.", 409);
+  const targets = [current, ...(cascade ? descendants(items, current.id).filter(row => !isDeleted(row)) : [])];
+  if (targets.length > BULK_LIMIT) {
+    throw new McpError("delete_scope_too_large", `Cascade supports up to ${BULK_LIMIT} items including the parent; nothing was applied.`, 413);
   }
-  const catalog = await loadCatalog(repo, workspaceId, token.userId);
-  const removed = [];
-  if (args.cascade === true) {
-    const tree = descendants(items, current.id).filter((row) => !isDeleted(row));
-    for (const child of [...tree].reverse()) {
-      const savedChild = await persist(repo, token, child, await trashCopy(child, now), "Moved to trash", "delete_item", now);
-      removed.push(savedChild.id);
+  if (typeof repo.getItemsByIds !== "function" || typeof repo.saveBulkItems !== "function") {
+    throw new McpError("bulk_unavailable", "Atomic delete storage is unavailable. Nothing was applied.", 503);
+  }
+  const catalog = full ? await loadCatalog(repo, workspaceId, token.userId) : null;
+  const verified = new Map((await repo.getItemsByIds(targets.map(row => row.id))).map(row => [row.id, row]));
+  const patches = [];
+  const audits = [];
+  const removedById = new Map();
+  for (const target of targets) {
+    const stored = verified.get(target.id);
+    if (!stored || text(stored.workspaceId) !== workspaceId || text(stored.runWorld) || isDeleted(stored)
+      || text(stored.parentId) !== text(target.parentId)) {
+      throw new McpError("bulk_conflict", "The item tree changed during delete. Nothing was applied.", 409);
     }
+    const next = await trashCopy(stored, now);
+    audits.push(prepareWrite(token, stored, next, "Moved to trash", "delete_item", now));
+    patches.push(defined({
+      id: next.id, status: next.status, previousStatus: next.previousStatus, deletedAt: next.deletedAt,
+      purgeAfter: next.purgeAfter, updatedAt: next.updatedAt, updatedBy: next.updatedBy, statusHistory: next.statusHistory,
+    }));
+    removedById.set(next.id, next);
   }
-  const saved = await persist(repo, token, current, await trashCopy(current, now), "Moved to trash", "delete_item", now);
-  const latest = await workspaceItems(repo, workspaceId);
-  return {
-    workspace_id: workspaceId,
-    workspace_name: catalog.workspaceName,
-    deleted: true,
-    cascade: args.cascade === true,
-    removed: [saved.id, ...removed],
-    recoverable_until: saved.purgeAfter,
-    item: publicItem(saved, catalog, latest),
-  };
+  try {
+    await repo.saveBulkItems(patches, audits);
+  } catch (error) {
+    // An immutable audit receipt was in the same commit. Never blindly replay writes.
+    const ambiguous = !error?.status || error.status >= 500;
+    if (!ambiguous || typeof repo.hasAudit !== "function" || !await repo.hasAudit(audits[0].id).catch(() => false)) throw error;
+  }
+  const saved = removedById.get(current.id);
+  return result(saved, [...removedById.keys()], catalog
+    ? { item: publicItem(saved, catalog, items.map(item => removedById.get(item.id) || item)) }
+    : {});
 }
 
 async function searchItems(repo, token, args) {
@@ -2109,11 +2141,12 @@ export const MCP_TOOLS = [
   },
   {
     name: "delete_item",
-    description: "Soft-delete an item for 30 days. Fails when it has live children unless cascade is true. Requires the delete permission.",
+    description: "Soft-delete an item for 30 days. Requires delete permission. Use cascade for up to 200 items in one atomic commit. Repeating a confirmed deletion is safe. Send verbose:true for full item details.",
     inputSchema: schema({
       ...workspaceProp,
       item_id: { type: "string" },
       cascade: { type: "boolean" },
+      verbose: verboseProp,
     }, ["workspace_id", "item_id"]),
   },
   {
@@ -2687,6 +2720,12 @@ export function createMemoryMcpRepo() {
     },
     async listItems(workspaceId) {
       return state.items.filter((item) => item.workspaceId === workspaceId).slice(0, ITEM_FETCH_CAP);
+    },
+    async listDirectChildren(workspaceId, parentId) {
+      return state.items.filter(row => row.workspaceId === workspaceId && row.parentId === parentId).slice(0, ITEM_FETCH_CAP);
+    },
+    async hasAudit(auditId) {
+      return state.audits.some(row => row.id === auditId);
     },
     async getItem(itemId) {
       return state.items.find((item) => item.id === itemId) || null;
