@@ -112,7 +112,7 @@ Los fallos de tool vuelven dentro de `tools/call` con `isError: true` y un JSON 
 
 Envía `Authorization: Bearer …`, `Content-Type: application/json`, `Accept: application/json, text/event-stream` y un `User-Agent` descriptivo de tu aplicación, por ejemplo `VanguardSync/1.0`. Usa el dominio personalizado `certo.work`. El 1010 se genera antes de que el Worker pueda validar el token; no equivale a un permiso insuficiente. Si persiste, comparte el Ray ID con el administrador de Cloudflare. La configuración del borde no se cambia en este PR. [Guía oficial de Cloudflare](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/).
 
-Para publicar, valida primero índices y TTL, y despliega el trigger `onTagDeleted` en la base configurada. La migración existente debe seguir siendo explícita: no se ejecuta al desplegar el Worker.
+Al publicar, Deploy Firestore aplica la configuración y verifica que los cinco índices de MCP estén listos y el TTL de recibos esté activo en la base nombrada. Después publica `onTagDeleted`. Deploy Cloudflare espera el resultado exitoso de ese despliegue. Si falla, revisa y vuelve a ejecutar Deploy Firestore para el mismo commit antes de reintentar Cloudflare. La migración existente sigue siendo explícita: no se ejecuta al desplegar el Worker.
 
 ```json
 {

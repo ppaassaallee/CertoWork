@@ -28,18 +28,23 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-      - name: Wait for compatible Team Work backend and rules
+      - name: Wait for compatible Firestore backend and rules
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          backend_sha=$(git log --first-parent -1 --format=%H -- functions/src/teamWork.ts)
-          [ -n "$backend_sha" ] || exit 0
-          for attempt in $(seq 1 60); do
-            outcome=$(gh run list --workflow deploy-firestore.yml --commit "$backend_sha" --branch main --limit 20 --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
-            if [ "$outcome" -gt 0 ]; then exit 0; fi
+          team_sha=$(git log --first-parent -1 --format=%H -- functions/src/teamWork.ts)
+          mcp_sha=$(git log --first-parent -1 --format=%H -- functions/src/tasks/onTagDeleted.ts functions/src/tasks/tagDeletionCleanup.ts functions/scripts/check-mcp-firestore-ready.mjs)
+          for attempt in $(seq 1 140); do
+            pending=0
+            for backend_sha in "$team_sha" "$mcp_sha"; do
+              [ -n "$backend_sha" ] || continue
+              outcome=$(gh run list --workflow deploy-firestore.yml --commit "$backend_sha" --branch main --limit 20 --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+              if [ "$outcome" -eq 0 ]; then pending=1; fi
+            done
+            if [ "$pending" -eq 0 ]; then exit 0; fi
             sleep 15
           done
-          echo "Team Work backend and rules are not confirmed for $backend_sha. Retry Deploy Firestore from main with deploy_team_work enabled."
+          echo "The required Firestore deployments are not confirmed. Review and rerun Deploy Firestore for the relevant backend commit."
           exit 1
       - uses: actions/setup-node@v4
         with:
