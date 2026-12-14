@@ -1,9 +1,10 @@
 import { motion } from "motion/react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { doc, onSnapshot, updateDoc, collection, query, where, addDoc, serverTimestamp, deleteDoc, setDoc, deleteField, getDoc, getDocs } from "firebase/firestore";
+import { doc, onSnapshot, updateDoc, collection, query, where, addDoc, serverTimestamp, deleteField, getDoc, getDocs } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { prepareTaskCreatePayload, prepareItemWrite } from "../lib/firestorePayload";
+import { restoreItemPatch, softDeletePatch } from "../lib/itemRemoval";
 import { visibleWorkItems } from "../lib/itemRemoval";
 import { toggleTaskStatus } from "../lib/tasks";
 import { ArrowLeft, CheckCircle, Loader2, Calendar, Folder, AlignLeft, CornerDownRight, Plus, Target, Trash2, Lightbulb, Scale, Briefcase, Book, CheckSquare, Zap, RefreshCw, Timer, Sparkles, Link as LucideLink, Search, BookOpen, Bot } from "./ui/Icon";
@@ -216,20 +217,16 @@ export function TaskDetails() {
   const handleDelete = async () => {
     if (!task) return;
     try {
-      // Create a shallow copy for undo (excluding derived UI things)
-      const taskData = { ...task };
-      delete taskData.id;
-      
-      await deleteDoc(doc(db, "tasks", task.id));
+      await updateDoc(doc(db, "tasks", task.id), prepareItemWrite(softDeletePatch(task.status)));
       
       pushAction({
         id: `delete-task-${task.id}`,
         description: `Delete task "${task.title}"`,
         undo: async () => {
-          await setDoc(doc(db, "tasks", task.id), prepareItemWrite(taskData));
+          await updateDoc(doc(db, "tasks", task.id), prepareItemWrite(restoreItemPatch(task.status)));
         },
         redo: async () => {
-          await deleteDoc(doc(db, "tasks", task.id));
+          await updateDoc(doc(db, "tasks", task.id), prepareItemWrite(softDeletePatch(task.status)));
         }
       });
       

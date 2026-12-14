@@ -13,9 +13,34 @@ import {
 
 const TOKENS = "mcp_api_tokens";
 const AUDITS = "mcp_audit_events";
+const RECEIPTS = "mcp_idempotency";
+const taskSnapshots = new Map();
+const CACHE_MS = 5000;
+// Full-text filters need title/description; history, attachments and comments are get_item only.
+const LIST_TASK_FIELDS = [
+  "workspaceId", "runWorld", "title", "description", "workItemType", "itemType", "type", "status",
+  "parentId", "projectId", "productPhase", "roadmapPhase", "assigneeId", "assignees",
+  "clientEntity", "client", "deliveryEntity", "bpo", "tags", "tagIds", "categoryIds",
+  "dueDate", "startDate", "priority", "externalId", "deletedAt", "purgeAfter", "updatedAt",
+];
+
+export function cachedWorkSnapshot(cache, key, load, now = Date.now()) {
+  const hit = cache.get(key);
+  if (hit && hit.expires > now) return hit.promise;
+  if (cache.size >= 12) cache.delete(cache.keys().next().value);
+  const promise = Promise.resolve().then(load);
+  cache.set(key, { expires: now + CACHE_MS, promise });
+  promise.catch(() => { if (cache.get(key)?.promise === promise) cache.delete(key); });
+  return promise;
+}
+function invalidateTaskSnapshots(workspaceId) {
+  for (const key of taskSnapshots.keys()) {
+    if (!workspaceId || JSON.parse(key)[2] === workspaceId) taskSnapshots.delete(key);
+  }
+}
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const MCP_EXTERNAL_BUDGET = 45; // Below the 50-external-subrequest Worker floor.
-const BUDGETED_TOOLS = new Set(["bulk_update", "create_item", "add_subtask", "list_items", "delete_item"]);
+const BUDGETED_TOOLS = new Set(["bulk_update", "create_item", "add_subtask", "list_items", "delete_item", "bulk_delete", "bulk_set_parent", "cleanup_tag_references"]);
 
 function isTransientRead(error) {
   return RETRYABLE_STATUS.has(error?.upstreamStatus)
@@ -148,10 +173,53 @@ export function createWorkerMcpRepo(env, ctx, toolName) {
     async getWorkspace(workspaceId) {
       const workspace = await workspaceDoc(workspaceId);
       if (!workspace) return null;
-      return { id: workspaceId, name: workspace.name || workspace.title || workspaceId };
+      return { id: workspaceId, name: workspace.name || workspace.title || workspaceId, orphanPolicy: workspace.mcpOrphanPolicy };
+    },
+    async userCanManageWorkspace(userId, workspaceId) {
+      const workspace = await workspaceDoc(workspaceId);
+      if (workspace?.ownerId === userId) return true;
+      const member = await readDocument(env, "workspace_members", `${workspaceId}_${userId}`);
+      return Boolean(member && ["active", "accepted"].includes(String(member.status || "").toLowerCase())
+        && ["owner", "admin"].includes(String(member.role || "").toLowerCase()));
+    },
+    async setHierarchyPolicy(workspaceId, orphanPolicy) {
+      const result = await firestoreCommitDocuments(env, [{ collection: "workspaces", id: workspaceId, mustExist: true,
+        data: { mcpOrphanPolicy: orphanPolicy } }]);
+      if (!result.ok) throw new McpError("policy_write_unconfirmed", "Workspace policy was not confirmed; read the current policy before retrying.", 503);
+      workspaces.delete(workspaceId);
     },
     listItems(workspaceId) {
       return queryEqual(env, "tasks", "workspaceId", workspaceId, ITEM_FETCH_CAP);
+    },
+    listItemsCached(workspaceId, userId) {
+      const key = JSON.stringify([env.FIREBASE_PROJECT_ID || "", env.FIRESTORE_DATABASE_ID || "", workspaceId, userId]);
+      return cachedWorkSnapshot(taskSnapshots, key, () => readQuery(env, {
+        from: [{ collectionId: "tasks" }],
+        select: { fields: LIST_TASK_FIELDS.map(fieldPath => ({ fieldPath })) },
+        where: equalFilter("workspaceId", workspaceId),
+        limit: ITEM_FETCH_CAP,
+      }));
+    },
+    listProjectItems(workspaceId, projectId) {
+      return readQuery(env, {
+        from: [{ collectionId: "tasks" }],
+        where: { compositeFilter: { op: "AND", filters: [equalFilter("workspaceId", workspaceId), equalFilter("projectId", projectId)] } },
+        limit: ITEM_FETCH_CAP,
+      });
+    },
+    readReceipt(id) {
+      return readDocument(env, RECEIPTS, id);
+    },
+    async reserveReceipt(id, fingerprint) {
+      const result = await firestoreCommitDocuments(env, [{ collection: RECEIPTS, id, createOnly: true,
+        data: { fingerprint, state: "pending", expiresAt: new Date(Date.now() + 7 * 86400000) } }]);
+      if (result.ok) return true;
+      if (["ALREADY_EXISTS", "FAILED_PRECONDITION"].includes(result.upstreamCode)) return false;
+      throw new McpError("idempotency_unavailable", "Could not reserve this request. No mutation was started.", 503);
+    },
+    async finishReceipt(id, result) {
+      const saved = await firestorePatchDocument(env, RECEIPTS, id, result);
+      if (!saved.ok) throw new McpError("idempotency_unconfirmed", "Could not confirm the request receipt. Do not retry with a different key.", 503);
     },
     listDirectChildren(workspaceId, parentId) {
       return readQuery(env, {
@@ -173,10 +241,13 @@ export function createWorkerMcpRepo(env, ctx, toolName) {
     },
     async saveItem(item) {
       const { id, ...data } = item;
+      invalidateTaskSnapshots(data.workspaceId);
       const saved = await firestoreUpsertDocument(env, "tasks", id, stamp(data));
+      invalidateTaskSnapshots(data.workspaceId);
       if (!saved.ok) throw new McpError("unavailable", "Certo could not confirm the item write. Check the item before retrying.", 503);
     },
     async saveBulkItems(items, audits) {
+      invalidateTaskSnapshots(audits[0]?.workspaceId);
       const entries = [
         ...items.map(({ id, ...data }) => {
           const updateTime = bulkVersions.get(id);
@@ -186,6 +257,7 @@ export function createWorkerMcpRepo(env, ctx, toolName) {
         ...audits.map(({ id, ...data }) => ({ collection: AUDITS, id, data, createOnly: true })),
       ];
       const saved = await firestoreCommitDocuments(env, entries);
+      invalidateTaskSnapshots(audits[0]?.workspaceId);
       if (saved.tooLarge) throw new McpError("bulk_payload_too_large", `Bulk update supports up to ${BULK_LIMIT} items, but this batch is too large to commit. Send fewer rows; nothing was applied.`, 413);
       if (["FAILED_PRECONDITION", "ABORTED", "NOT_FOUND", "ALREADY_EXISTS"].includes(saved.upstreamCode)) {
         throw new McpError("bulk_conflict", "An item changed after it was read; no changes were applied. Reload and retry the batch.", 409);
@@ -218,6 +290,13 @@ export function createWorkerMcpRepo(env, ctx, toolName) {
     },
     getProject(projectId) {
       return readDocument(env, "projects", projectId);
+    },
+    async updateProjectLifecycle(projectId, workspaceId, patch, validate) {
+      await firestoreRunTransaction(env, workspaceId, (rows, project) => {
+        if (!project || project.workspaceId !== workspaceId) throw new McpError("not_found", "Project not found.", 404);
+        validate(rows, project);
+        return { writes: [{ collection: "projects", id: projectId, data: stamp(patch), merge: true }] };
+      }, { projectId });
     },
     async saveCategory(record) {
       const { id, ...data } = record;

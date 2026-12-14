@@ -9,10 +9,11 @@ import {
 import { useAuth } from "../lib/AuthContext";
 import { 
   collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, 
-  doc, serverTimestamp, getDocs, setDoc 
+  doc, serverTimestamp, getDoc, getDocs, setDoc,
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { prepareTaskCreatePayload, prepareItemWrite } from "../lib/firestorePayload";
+import { softDeletePatch } from "../lib/itemRemoval";
 import { handleFirestoreError, OperationType } from "../lib/firestore-error-helper";
 import { MetadataReportViewer } from "./MetadataReportViewer";
 
@@ -695,8 +696,11 @@ export function BoldiFloatingWidget() {
 
     try {
       if (action.type === "create_task") {
-        await deleteDoc(doc(db, "tasks", action.targetEntityId));
-        setToolLogs(prev => [...prev, `[Rollback Success] Deleted created task.`]);
+        const ref = doc(db, "tasks", action.targetEntityId);
+        const current = await getDoc(ref);
+        if (!current.exists()) return;
+        await updateDoc(ref, prepareItemWrite(softDeletePatch(current.data().status)));
+        setToolLogs(prev => [...prev, `[Rollback Success] Moved created task to Deleted.`]);
       } else if (action.type === "create_decision") {
         await deleteDoc(doc(db, "decisions", action.targetEntityId));
         setToolLogs(prev => [...prev, `[Rollback Success] Deleted created decision.`]);

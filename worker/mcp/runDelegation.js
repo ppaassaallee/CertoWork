@@ -43,12 +43,18 @@ export async function executeRunTool(repo, token, name, args) {
   const filtered = active.filter((row)=>since===null || Date.parse(row.updatedAt)>=since);
   const size=Math.max(1,Math.min(200,Number(args.page_size)||50));
   const cursor=Math.max(0,Number(args.cursor)||0);
-  const fields = Array.isArray(args.fields) ? args.fields : ["id","title","decision","priority","epic","deliverable","nextStep"];
+  const fields = Array.isArray(args.fields) ? args.fields : ["id","title","decision","priority","priority_code","epic","deliverable","nextStep"];
   const result=filtered.slice(cursor,cursor+size).map((row)=>{
-    const publicRow={id:row.id,workspace_id:workspaceId,world,title:row.title,external_id:row.externalId,lane:row.runLane,decision:row.runDecision,priority:row.priority,epic:row.epic,feature:row.feature,context:row.runContext,deliverable:row.runDeliverable,doneWhen:row.runDoneWhen,nextStep:row.runNextStep,source:row.runSource,dueDate:row.dueDate,owner:row.assigneeName,status:row.status};
-    return Object.fromEntries(Object.entries(publicRow).filter(([key])=>["workspace_id","world"].includes(key)||fields.includes(key)));
+    const priorityCode = normalizeRunPriority(row.priority) || null;
+    const publicRow={id:row.id,workspace_id:workspaceId,world,parent_id:row.parentId||null,project_id:row.projectId||null,title:row.title,external_id:row.externalId,lane:row.runLane,decision:row.runDecision,priority:row.priority,priority_code:priorityCode,epic:row.epic,feature:row.feature,context:row.runContext,deliverable:row.runDeliverable,doneWhen:row.runDoneWhen,nextStep:row.runNextStep,source:row.runSource,dueDate:row.dueDate,owner:row.assigneeName,status:row.status};
+    return Object.fromEntries(Object.entries(publicRow).filter(([key])=>["workspace_id","world","parent_id","project_id"].includes(key)||fields.includes(key)));
   });
   return {...envelope,items:result,total:filtered.length,next_cursor:cursor+size<filtered.length?cursor+size:null};
+}
+
+export function normalizeRunPriority(raw) {
+  const value = String(raw ?? "").trim().toUpperCase();
+  return /^[1-4]$/.test(value) ? `P${value}` : value === "N/A" ? "P4" : value;
 }
 
 export function validateRunDraft(input) {
@@ -84,12 +90,13 @@ export async function mutateRunItem(repo,token,name,args,now) {
     let next;
     if(name==="create_item") {
       validateRunDraft(input);
-      next={id,workspaceId,userId:token.userId,createdBy:token.userId,createdAt:new Date(now).toISOString(),title:input.title,workItemType:"pbi",type:"pbi",itemType:"pbi",externalId:key,runWorld:world,runLane:input.lane,runDecision:input.decision,runContext:input.context,runDeliverable:input.deliverable,runDoneWhen:input.doneWhen,runNextStep:input.nextStep,runSource:input.source,epic:input.epic,feature:String(args.feature||""),priority:args.priority||"P2",status:"open",visibility:"private",tags:Array.isArray(args.tags)?args.tags.filter(tag=>typeof tag==="string"):[],dueDate:String(args.dueDate||args.due_date||""),assigneeName:String(args.owner||"")};
+      next={id,workspaceId,userId:token.userId,createdBy:token.userId,createdAt:new Date(now).toISOString(),title:input.title,workItemType:"pbi",type:"pbi",itemType:"pbi",externalId:key,runWorld:world,runLane:input.lane,runDecision:input.decision,runContext:input.context,runDeliverable:input.deliverable,runDoneWhen:input.doneWhen,runNextStep:input.nextStep,runSource:input.source,epic:input.epic,feature:String(args.feature||""),priority:normalizeRunPriority(args.priority)||"P2",status:"open",visibility:"private",tags:Array.isArray(args.tags)?args.tags.filter(tag=>typeof tag==="string"):[],dueDate:String(args.dueDate||args.due_date||""),assigneeName:String(args.owner||"")};
       if(!next.dueDate||!next.assigneeName) next.tags=Array.from(new Set([...next.tags,"needs-info"]));
     } else {
       next={...current};
       if(args.title!==undefined&&args.title!==current.title || args.external_id!==undefined&&args.external_id!==current.externalId) throw Object.assign(new Error("Existing titles and external IDs cannot be changed by this delegation."),{status:403,code:"immutable_field"});
-      if(args.priority!==undefined&&args.priority!==current.priority) throw Object.assign(new Error("Priority changes require a proposal."),{status:403,code:"proposal_required"});
+      if(args.priority!==undefined&&normalizeRunPriority(args.priority)!==normalizeRunPriority(current.priority)) throw Object.assign(new Error("Priority changes require a proposal."),{status:403,code:"proposal_required"});
+      next.priority=normalizeRunPriority(current.priority)||"P2";
       const fields={decision:"runDecision",lane:"runLane",epic:"epic",feature:"feature",context:"runContext",deliverable:"runDeliverable",doneWhen:"runDoneWhen",done_when:"runDoneWhen",nextStep:"runNextStep",next_step:"runNextStep",source:"runSource",owner:"assigneeName",dueDate:"dueDate",due_date:"dueDate"};
       for(const [key,field] of Object.entries(fields)) if(args[key]!==undefined) next[field]=String(args[key]);
       if(args.tags!==undefined) {

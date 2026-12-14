@@ -8,6 +8,9 @@ on:
       - firestore.indexes.json
       - functions/src/teamWork.ts
       - functions/src/projectLifecycle*.ts
+      - functions/src/tasks/onTagDeleted.ts
+      - functions/src/tasks/tagDeletionCleanup.ts
+      - functions/scripts/check-mcp-firestore-ready.mjs
       - firebase.json
       - .firebaserc
       - .github/workflows/deploy-firestore.yml
@@ -19,6 +22,10 @@ on:
         default: false
       deploy_project_lifecycle:
         description: Also publish the project lifecycle callable
+        type: boolean
+        default: false
+      deploy_mcp_tag_cleanup:
+        description: Retry MCP indexes, receipt TTL and tag deletion trigger
         type: boolean
         default: false
 
@@ -43,6 +50,7 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
           MANUAL_TEAM: ${{ inputs.deploy_team_work }}
           MANUAL_LIFECYCLE: ${{ inputs.deploy_project_lifecycle }}
+          MANUAL_MCP: ${{ inputs.deploy_mcp_tag_cleanup }}
         run: |
           targets=()
           add_if_changed() {
@@ -57,7 +65,12 @@ jobs:
           add_if_changed "$MANUAL_TEAM" teamWorkCommand functions/src/teamWork.ts
           add_if_changed "$MANUAL_LIFECYCLE" projectLifecycleCommand 'functions/src/projectLifecycle*.ts'
           echo "targets=$(IFS=,; echo "${targets[*]}")" >> "$GITHUB_OUTPUT"
-      - if: steps.callables.outputs.targets != ''
+          mcp_sha=$(git log --first-parent -1 --format=%H -- functions/src/tasks/onTagDeleted.ts functions/src/tasks/tagDeletionCleanup.ts functions/scripts/check-mcp-firestore-ready.mjs)
+          mcp=false
+          if [ "$MANUAL_MCP" = true ] || [ "$mcp_sha" = "$GITHUB_SHA" ]; then mcp=true; fi
+          if [ -n "$BEFORE_SHA" ] && ! git diff --quiet "$BEFORE_SHA" HEAD -- functions/src/tasks/onTagDeleted.ts functions/src/tasks/tagDeletionCleanup.ts functions/scripts/check-mcp-firestore-ready.mjs; then mcp=true; fi
+          echo "mcp=$mcp" >> "$GITHUB_OUTPUT"
+      - if: steps.callables.outputs.targets != '' || steps.callables.outputs.mcp == 'true'
         run: npm ci --prefix functions && npm run build --prefix functions
       - name: Publish callables before applying Firestore rules
         if: steps.callables.outputs.targets != ''
@@ -87,3 +100,14 @@ jobs:
             exit 0
           fi
           npx --yes firebase-tools@14.27.0 deploy --only firestore --project gen-lang-client-0277783597 --non-interactive
+      - name: Verify MCP Firestore resources and publish tag deletion trigger
+        if: steps.callables.outputs.mcp == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          test -n "$FIREBASE_SERVICE_ACCOUNT"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/mcp-firestore-deployer.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/mcp-firestore-deployer.json"
+          unset FIREBASE_TOKEN
+          node functions/scripts/check-mcp-firestore-ready.mjs gen-lang-client-0277783597
+          npx --yes firebase-tools@14.27.0 deploy --only functions:daily-plan:onTagDeleted --project gen-lang-client-0277783597 --non-interactive

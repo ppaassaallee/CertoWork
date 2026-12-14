@@ -26,11 +26,13 @@ test("Worker retries a Firestore query and sends a validated bulk write as one c
   });
   const env = { FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: "mock@example.invalid", private_key: privateKey }) };
   let queries = 0;
+  const queryBodies: Array<{ structuredQuery: { select?: { fields: Array<{ fieldPath: string }> } } }> = [];
   const commits: { writes: Array<Record<string, unknown>> }[] = [];
   t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
     if (input.includes("oauth2.googleapis.com")) return Response.json({ access_token: "test", expires_in: 3600 });
     if (input.endsWith(":runQuery")) {
       assert.ok(init.signal);
+      queryBodies.push(JSON.parse(String(init.body)));
       if (++queries === 1) return Response.json({ error: { message: "private provider error" } }, { status: 503 });
       return Response.json([{ document: {
         name: "projects/mock/databases/(default)/documents/tasks/real-id",
@@ -50,6 +52,12 @@ test("Worker retries a Firestore query and sends a validated bulk write as one c
   const repo = createWorkerMcpRepo(env);
   assert.deepEqual(await repo.listItems("demo"), [{ id: "real-id", title: "Work item" }]);
   assert.equal(queries, 2);
+  await repo.listItemsCached("demo", "actor");
+  await createWorkerMcpRepo(env).listItemsCached("demo", "actor");
+  assert.equal(queries, 3);
+  const projected = queryBodies.at(-1)?.structuredQuery.select?.fields.map(field => field.fieldPath) || [];
+  assert.ok(projected.includes("parentId"));
+  assert.ok(!projected.includes("statusHistory"));
   assert.deepEqual(await repo.getItemsByIds(["real-id"]), [{ id: "real-id" }]);
   await repo.saveBulkItems(
     [{ id: "real-id", status: "done", updatedAt: "2026-12-10T00:00:00.000Z" }],
