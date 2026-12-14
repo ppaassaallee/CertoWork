@@ -115,6 +115,7 @@ import {
   syncPureAiPricingPortfolio,
 } from "../lib/runPricingPortfolioSync";
 import {
+  isProjectClosed,
   projectHealth,
   sidebarProjectGroups,
   sortProjectsByRecency,
@@ -203,6 +204,7 @@ import { OdysseusSchedules } from "./odiseus/OdysseusSchedules";
 import { AppBreadcrumbs } from "./AppBreadcrumbs";
 import { CommandPalette, type CommandPaletteItem } from "./CommandPalette";
 import { DestructiveDialog } from "./ui/DestructiveDialog";
+import { ProjectLifecycleDialog, type ProjectLifecycleChoice, type ProjectLifecyclePreview, type ProjectLifecycleRequest } from "./ProjectLifecycleDialog";
 import { MediaPicker, type MediaAsset } from "./ui/MediaPicker";
 import {
   ODISEUS_CONVERSATION_TITLE,
@@ -243,7 +245,8 @@ import type { FocusChange } from "../features/start-working/StartWorking";
 import { focusEligible, followUpPatch, noteText, type FocusWorkItem } from "../features/start-working/model";
 import { getTodayKey } from "../features/dailyPlan/dateKeys";
 import { isRemovedWorkItem } from "../lib/itemRemoval";
-import { bindItemHistoryWriter, pushEdit, recordItemEdit } from "../lib/editHistory";
+import { makeItemProjectResolver } from "../lib/projectClassification";
+import { bindItemHistoryWriter, recordItemEdit } from "../lib/editHistory";
 import { UndoToast } from "./UndoToast";
 import { CloseGuardDialog } from "./CloseGuardDialog";
 import { ProjectRowMenu } from "./ProjectRowMenu";
@@ -868,6 +871,18 @@ export function DelivereeWorkspace() {
     onConfirm: (optionId?: string) => void | Promise<void>;
   } | null>(null);
   const [destructiveBusy, setDestructiveBusy] = useState(false);
+  const [projectLifecycle, setProjectLifecycle] = useState<{
+    request: ProjectLifecycleRequest;
+    preview: ProjectLifecyclePreview;
+    names: string[];
+    scope: string;
+    busy: boolean;
+    stale: boolean;
+    error: string;
+  } | null>(null);
+  const lifecycleScope = useRef("");
+  lifecycleScope.current = `${workspace?.id || ""}:${user?.uid || ""}`;
+  const lifecycleInFlight = useRef(false);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [contextTaskSearch, setContextTaskSearch] = useState("");
@@ -1951,7 +1966,7 @@ export function DelivereeWorkspace() {
     () => quickRoute ? tasks.filter(item => isMyWorkItem(item, personalActor, workspaceMembers)) : [],
     [quickRoute, tasks, personalActor, workspaceMembers],
   );
-  const myWorkTasks = useMemo(() => {
+  const myWorkCandidates = useMemo(() => {
     const section = lens.kind === "my-work" ? lens.section : "assigned";
     const tasksOnly = filterMyWorkTasks(tasks, section, personalActor, workspaceMembers);
     const recordSection =
@@ -1976,6 +1991,20 @@ export function DelivereeWorkspace() {
     workspaceMembers,
     workspaceRecords,
   ]);
+  const myWorkTasks = useMemo(() => {
+    const removedProjects = new Set(projects.filter(isRemovedWorkItem).map((project) => String(project.id)));
+    if (!removedProjects.size) return myWorkCandidates;
+    const resolveProject = makeItemProjectResolver(tasks, workspace?.id || "");
+    return myWorkCandidates.filter((row) => !removedProjects.has(resolveProject({ ...row, id: String(row.id || "") })));
+  }, [myWorkCandidates, projects, tasks, workspace?.id]);
+  const myWorkViewTasks = useMemo(() => {
+    if (centerView !== "items" && !showPhoneOverlay) return myWorkTasks;
+    const section = lens.kind === "my-work" ? lens.section : "assigned";
+    // Keep historical rows available to explicit view filters, but out of Today,
+    // reminders, focus recommendations and the counts based on myWorkTasks.
+    const removed = filterMyWorkTasks(tasks.filter(isRemovedWorkItem), section, personalActor, workspaceMembers, true);
+    return [...myWorkCandidates, ...removed];
+  }, [centerView, showPhoneOverlay, lens, myWorkTasks, myWorkCandidates, tasks, personalActor, workspaceMembers]);
   const todayMyWorkTasks = useMemo(() => {
     const tasksOnly = filterMyWorkTasks(tasks, "today", personalActor, workspaceMembers);
     const recordItems = buildMyWorkRecords({
@@ -3617,6 +3646,14 @@ export function DelivereeWorkspace() {
         projects.find((item) => item.id === projectId) ||
         getProjectsSnapshot().find((item: any) => item.id === projectId) ||
         {};
+      if (patch.status === "archived" && current.status !== "archived") {
+        await archiveProject({ ...current, id: projectId });
+        return;
+      }
+      if (patch.status === "deleted" && current.status !== "deleted") {
+        await deleteProject({ ...current, id: projectId });
+        return;
+      }
       const next = { ...current, ...patch };
       await updateDoc(doc(db, "projects", projectId), {
         ...patch,
@@ -4595,98 +4632,76 @@ export function DelivereeWorkspace() {
     setNotice("Conversation deleted.");
   };
 
-  const archiveProject = async (project: any) => {
-    const previous = project.status || "active";
-    await updateProject(project.id, {
-      status: "archived",
-      previousStatus: previous,
-      archivedAt: serverTimestamp(),
-    });
-    const archivedName = entityTitle(project);
-    pushEdit({
-      label: { en: `Archived ${archivedName}`, es: `Archivado ${archivedName}` },
-      undo: () => updateProject(project.id, { status: previous, archivedAt: null }),
-      redo: () => updateProject(project.id, {
-        status: "archived",
-        previousStatus: previous,
-        archivedAt: serverTimestamp(),
-      }),
-    });
-    if (projectConsoleId === project.id) {
-      setProjectConsoleId(null);
-      setPanel(null);
-    }
-    if (activeProject?.id === project.id) navigate("/");
-    setNotice(`${entityTitle(project)} archived. Its history is preserved.`);
+  type LifecycleProject = Record<string, unknown> & { id: string };
+  const describeLifecycleError = (error: unknown) => {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "functions/aborted") return tr("The project changed. Review the latest impact before continuing.", "El proyecto cambió. Revisa el impacto actualizado antes de continuar.");
+    if (code === "functions/permission-denied") return tr("You don’t have access to review or change all affected work. Ask the workspace owner.", "No tienes acceso para revisar o cambiar todo el trabajo afectado. Consulta al propietario del espacio.");
+    if (code === "functions/resource-exhausted") return tr("This selection exceeds 400 linked items. Select fewer projects or move some items first.", "Esta selección supera los 400 ítems vinculados. Selecciona menos proyectos o mueve algunos ítems primero.");
+    if (code === "functions/failed-precondition") return tr("A project or the destination is no longer available for this change.", "Un proyecto o el destino ya no está disponible para este cambio.");
+    return tr("Couldn’t confirm the change. Review the project status before trying again.", "No se pudo confirmar el cambio. Revisa el estado del proyecto antes de volver a intentarlo.");
   };
+  const lifecycleClient = () => httpsCallable<
+    ProjectLifecycleRequest & { confirm?: { version: string; disposition: ProjectLifecycleChoice; destinationId?: string } },
+    ProjectLifecyclePreview
+  >(getFunctions(app, "us-central1"), "projectLifecycleCommand");
 
-  const deleteProject = async (project: any) => {
-    const memberId = accessMemberId(workspace?.id || "", user?.uid || "");
-    if (!canDeleteProject(project, user, workspace, memberId)) {
-      setNotice("Only the Project Manager or workspace owner can delete this project.");
+  const reviewProjectLifecycle = async (
+    operation: ProjectLifecycleRequest["operation"], selected: LifecycleProject[],
+  ) => {
+    if (!user || !workspace || !selected.length || lifecycleInFlight.current) return;
+    if (selected.length > 20) {
+      setNotice(tr("Select up to 20 projects at a time.", "Selecciona hasta 20 proyectos a la vez."));
       return;
     }
-    if (!user || !workspace) return;
-    const itemCount = openTasks.filter((task) => task.projectId === project.id).length;
-    const docCount = knowledgeItems.filter((item) => item.projectId === project.id).length;
-    const routineCount = agentRoutines.filter(
-      (routine) => routine.scope?.entityId === project.id,
-    ).length;
-    setDestructiveDialog({
-      verb: "Move to deleted",
-      entityName: entityTitle(project),
-      impact: [
-        `${itemCount} open item${itemCount === 1 ? "" : "s"} stay linked and can be restored`,
-        `${docCount} document${docCount === 1 ? "" : "s"} remain in the project`,
-        `${routineCount} routine${routineCount === 1 ? "" : "s"} may reference this project`,
-        "Restorable for 30 days, then permanently purged",
-      ],
-      onConfirm: async () => {
-        if (!user || !workspace) return;
-        setDestructiveBusy(true);
-        try {
-          const deletedAt = new Date();
-          const purgeAfter = new Date(deletedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
-          await updateProject(project.id, {
-            status: "deleted",
-            previousStatus: project.status || "active",
-            deletedAt,
-            purgeAfter,
-            archivedAt: null,
-          });
-          const previous = project.status || "active";
-          const deletedName = entityTitle(project);
-          pushEdit({
-            label: { en: `Deleted ${deletedName}`, es: `Eliminado ${deletedName}` },
-            undo: () => updateProject(project.id, {
-              status: previous,
-              deletedAt: null,
-              purgeAfter: null,
-            }),
-            redo: () => updateProject(project.id, {
-              status: "deleted",
-              previousStatus: previous,
-              deletedAt,
-              purgeAfter,
-              archivedAt: null,
-            }),
-          });
-          if (projectConsoleId === project.id) {
-            setProjectConsoleId(null);
-            setPanel(null);
-            goCenterView("portfolio");
-          }
-          if (activeProject?.id === project.id) navigate("/");
-          setNotice(
-            `${entityTitle(project)} moved to Deleted. It can be restored until ${purgeAfter.toLocaleDateString()}.`,
-          );
-          setDestructiveDialog(null);
-        } finally {
-          setDestructiveBusy(false);
-        }
-      },
-    });
+    lifecycleInFlight.current = true;
+    const request = { workspaceId: workspace.id, operation, projectIds: selected.map((project) => project.id) };
+    const scope = `${workspace.id}:${user.uid}`;
+    setNotice(tr("Checking linked work…", "Revisando trabajo vinculado…"));
+    try {
+      const { data: preview } = await lifecycleClient()(request);
+      if (lifecycleScope.current !== scope) return;
+      setProjectLifecycle({ request, preview, names: selected.map(entityTitle), scope, busy: false, stale: false, error: "" });
+      setNotice("");
+    } catch (error) {
+      if (lifecycleScope.current === scope) setNotice(describeLifecycleError(error));
+    } finally {
+      lifecycleInFlight.current = false;
+    }
   };
+
+  const confirmProjectLifecycle = async (disposition: ProjectLifecycleChoice, destinationId?: string) => {
+    const session = projectLifecycle;
+    if (!session || lifecycleInFlight.current || lifecycleScope.current !== session.scope) return;
+    lifecycleInFlight.current = true;
+    setProjectLifecycle({ ...session, busy: true, error: "" });
+    try {
+      await lifecycleClient()({
+        ...session.request,
+        confirm: { version: session.preview.version, disposition, ...(destinationId ? { destinationId } : {}) },
+      });
+      if (lifecycleScope.current !== session.scope) return;
+      setProjectLifecycle(null);
+      if (session.request.projectIds.includes(projectConsoleId || "")) {
+        setProjectConsoleId(null);
+        setPanel(null);
+      }
+      if (centerView === "project" && session.request.projectIds.includes(String(resolvedConsoleProject?.id || ""))) goCenterView("portfolio");
+      setNotice(session.request.operation === "archive"
+        ? tr("Archive complete. Item choices were applied.", "Archivo completado. Se aplicó la opción elegida para los ítems.")
+        : tr("Moved to Deleted. No items were permanently deleted.", "Movido a Eliminados. Ningún ítem se eliminó de forma permanente."));
+    } catch (error) {
+      if (lifecycleScope.current !== session.scope) return;
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      setProjectLifecycle({ ...session, busy: false, stale: code === "functions/aborted", error: describeLifecycleError(error) });
+    } finally {
+      lifecycleInFlight.current = false;
+    }
+  };
+
+  const archiveProject = (project: LifecycleProject) => reviewProjectLifecycle("archive", [project]);
+  const archiveProjects = (selected: LifecycleProject[]) => reviewProjectLifecycle("archive", selected);
+  const deleteProject = (project: LifecycleProject) => reviewProjectLifecycle("delete", [project]);
 
   const clearPureAiPortfolioProjects = async () => {
     if (!user || !workspace) return;
@@ -7287,6 +7302,29 @@ export function DelivereeWorkspace() {
         }}
         workspaceId={workspace?.id || ""}
       />
+      {projectLifecycle?.scope === lifecycleScope.current && (
+        <ProjectLifecycleDialog
+          key={projectLifecycle.preview.version}
+          busy={projectLifecycle.busy}
+          destinations={getProjectsSnapshot().filter((project) =>
+            project.workspaceId === workspace?.id &&
+            !projectLifecycle.request.projectIds.includes(project.id) &&
+            !isProjectClosed(project) &&
+            canDeleteProject(project, user, workspace, accessMemberId(workspace?.id || "", user?.uid || "")),
+          ).map((project) => ({ id: project.id, name: entityTitle(project) }))}
+          error={projectLifecycle.error}
+          names={projectLifecycle.names}
+          onApply={(choice, destination) => void confirmProjectLifecycle(choice, destination)}
+          onCancel={() => setProjectLifecycle(null)}
+          onRefresh={() => void reviewProjectLifecycle(
+            projectLifecycle.request.operation,
+            projectLifecycle.request.projectIds.map((id, index) => ({ id, title: projectLifecycle.names[index] })),
+          )}
+          operation={projectLifecycle.request.operation}
+          preview={projectLifecycle.preview}
+          stale={projectLifecycle.stale}
+        />
+      )}
       {destructiveDialog && (
         <DestructiveDialog
           busy={destructiveBusy}
@@ -8990,7 +9028,7 @@ export function DelivereeWorkspace() {
                         : null
                   }
                   projects={projects}
-                  tasks={myWorkTasks as Array<Record<string, unknown> & { id: string }>}
+                  tasks={myWorkViewTasks as Array<Record<string, unknown> & { id: string }>}
                   workspaceId={workspace?.id || ""}
                 />
               )}
@@ -9081,7 +9119,7 @@ export function DelivereeWorkspace() {
                     ? "system:my-work:week"
                     : null
               }
-              sectionTasks={myWorkTasks}
+              sectionTasks={myWorkViewTasks}
               workspaceId={workspace?.id || ""}
             />
             </Suspense>
@@ -9338,6 +9376,7 @@ export function DelivereeWorkspace() {
               (highlightFinanceLineId ? "economics" : undefined)
             }
             onArchiveProject={archiveProject}
+            onArchiveProjects={archiveProjects}
             onDeleteProject={deleteProject}
             onRestoreProject={restoreProject}
             onPermanentlyDeleteProject={permanentlyDeleteProject}
@@ -9886,7 +9925,7 @@ export function DelivereeWorkspace() {
                     onOpenItem={(id) => openWorkOrRecord(id)}
                     onUpdateTask={updateProjectTask}
                     projects={projects}
-                    tasks={myWorkTasks as Array<Record<string, unknown> & { id: string }>}
+                    tasks={myWorkViewTasks as Array<Record<string, unknown> & { id: string }>}
                     workspaceId={workspace?.id || ""}
                   />
                 )}
@@ -9945,7 +9984,7 @@ export function DelivereeWorkspace() {
               members={workspaceMembers}
               onUpdateTask={updateProjectTask}
               projects={projects}
-              tasks={myWorkTasks as Array<Record<string, unknown> & { id: string }>}
+              tasks={myWorkViewTasks as Array<Record<string, unknown> & { id: string }>}
               workspaceId={workspace?.id || ""}
             />
           )}
@@ -11619,10 +11658,13 @@ export function DelivereeWorkspace() {
           sessionKey={startWorkSessionKey}
           scopeLabel={activeStartWork.label || (activeStartWork.projectId ? tr("Project", "Proyecto") : tr("My Work", "Mi trabajo"))}
           items={tasks.filter(isInFocusScope)}
+          hierarchyItems={tasks.filter(item => item.workspaceId === activeStartWork.workspaceId && !isCertoRunItem(item))}
+          projects={projects.filter(project => project.workspaceId === activeStartWork.workspaceId)}
           events={calendarEventsForAi}
           calendarConnected={startWorkCalendarAccounts.length > 0}
           request={requestFocusSuggestion}
           onApply={applyFocusChange}
+          onOpenItem={id => { setStartWorkScope(null); openWorkOrRecord(id); }}
           onClose={() => setStartWorkScope(null)}
         />
       </Suspense>}

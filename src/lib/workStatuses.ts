@@ -49,8 +49,10 @@ export function workStatusLabel(status?: string | null) {
   const spanish: Record<string, string> = {
       backlog: "Pendiente", ready: "Listo", todo: "Por hacer", in_progress: "En curso",
       in_review: "En revisión", blocked: "Bloqueado", done: "Terminado", cancelled: "Cancelado",
+      archived: "Archivado", deleted: "Eliminado",
   };
-  const english = WORK_STATUSES.find((entry) => entry.key === value)?.label || value.replace(/_/g, " ");
+  const english = WORK_STATUSES.find((entry) => entry.key === value)?.label ||
+    (value === "archived" ? "Archived" : value === "deleted" ? "Deleted" : value.replace(/_/g, " "));
   return localize(getLocale(), english, spanish[value] || english);
 }
 

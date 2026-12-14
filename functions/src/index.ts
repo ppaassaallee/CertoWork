@@ -4,6 +4,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { accountIdFor, googleProvider } from "./calendar/googleProvider";
 import type { CalEvent } from "./calendar/types";
 export { teamWorkCommand } from "./teamWork";
+export { projectLifecycleCommand } from "./projectLifecycle";
 
 initializeApp();
 const db = getFirestore();

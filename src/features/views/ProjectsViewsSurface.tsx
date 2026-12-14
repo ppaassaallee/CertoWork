@@ -33,7 +33,12 @@ import { memberPublicLabel } from "../../lib/workspaceCollaboration";
 import { isSpanish } from "../../lib/i18n";
 import { useLocale } from "../../lib/useLocale";
 import { localize } from "../../lib/localize";
-import { projectLifecycleStatus, viewRequestsDeletedProjects } from "../../lib/projectVisibility";
+import { projectLifecycleStatus } from "../../lib/projectVisibility";
+import type { RemovedStatus } from "../../lib/itemRemoval";
+import { requestedRemovedStatuses } from "../../lib/views/lifecycle";
+import { classificationKey, projectClassificationVisibleFields, type ClassifiedProject } from "../../lib/projectClassification";
+import { ViewGroupBlock } from "../../components/ui/ViewGroupBlock";
+import type { TagLike } from "../../lib/tagging";
 
 type ProjectMember = {
   id: string;
@@ -108,6 +113,8 @@ function isClosedStatus(status?: string) {
  */
 export function ProjectsViewsSurface({
   projects,
+  classificationProjects = projects,
+  tags,
   tasks = [],
   risks = [],
   actorId,
@@ -121,10 +128,14 @@ export function ProjectsViewsSurface({
   selectedIds,
   onSelectionChange,
   ctxExtras: _ctxExtras,
-  onDeletedViewChange,
+  onRemovedViewChange,
+  includeRemovedStatuses,
   onVisibleCountChange,
+  onVisibleIdsChange,
 }: {
   projects: ProjectRow[];
+  classificationProjects?: readonly ClassifiedProject[];
+  tags?: TagLike[];
   tasks?: Array<Record<string, unknown> & { id?: string; projectId?: string; status?: string }>;
   risks?: Array<Record<string, unknown> & { projectId?: string }>;
   actorId: string;
@@ -138,8 +149,10 @@ export function ProjectsViewsSurface({
   selectedIds?: string[];
   onSelectionChange?(ids: string[]): void;
   ctxExtras?: Partial<ActionContext>;
-  onDeletedViewChange?: (requested: boolean) => void;
+  onRemovedViewChange?: (requested: RemovedStatus[]) => void;
+  includeRemovedStatuses?: readonly RemovedStatus[];
   onVisibleCountChange?: (count: number) => void;
+  onVisibleIdsChange?: (ids: string[]) => void;
 }) {
   const surface: Surface = "projects-list";
   const tasksByProject = useMemo(() => groupByProjectId(tasks), [tasks]);
@@ -161,8 +174,11 @@ export function ProjectsViewsSurface({
       buildProjectAdapter({
         actorId,
         workspaceId,
+        tagCatalog: tags,
         tasksByProject,
         risksByProject,
+        classificationProjects,
+        translate: (en, es) => localize(locale, en, es),
         onUpdateProject,
         onArchiveProject,
         onOpenProject,
@@ -172,8 +188,11 @@ export function ProjectsViewsSurface({
     [
       actorId,
       workspaceId,
+      tags,
       tasksByProject,
       risksByProject,
+      classificationProjects,
+      locale,
       onUpdateProject,
       onArchiveProject,
       onOpenProject,
@@ -222,18 +241,28 @@ export function ProjectsViewsSurface({
     active.layout === "table" ? { ...active, layout: "list" } : active;
 
   const applied = useMemo(
-    () => applyView(projects, adapter, listView, { userId: actorId }),
-    [projects, adapter, listView, actorId],
+    () => applyView(projects, adapter, listView, { userId: actorId, includeRemovedStatuses }),
+    [projects, adapter, listView, actorId, includeRemovedStatuses],
   );
-  const requestsDeleted = viewRequestsDeletedProjects(listView.filters);
-  useEffect(() => { onDeletedViewChange?.(requestsDeleted); }, [requestsDeleted, onDeletedViewChange]);
+  const requested = useMemo(() => requestedRemovedStatuses(active.filters), [active.filters]);
+  const classificationFields = projectClassificationVisibleFields(listView.columns);
+  const classificationLabels = new Map(classificationFields.map((field) => [
+    field, new Map(adapter.columns.find((col) => col.id === field)?.options?.().map((option) => [option.id, option.label]) || []),
+  ]));
+  const renderGroups = Boolean(listView.groupBy && adapter.columns.some((column) => column.id === listView.groupBy && column.groupable));
+  const [collapsedBlocks, setCollapsedBlocks] = useState<Set<string>>(() => new Set());
+  const blockScope = JSON.stringify([workspaceId, actorId, listView.id, listView.groupBy]);
+  useEffect(() => { onRemovedViewChange?.(requested); }, [requested, onRemovedViewChange]);
   useEffect(() => { onVisibleCountChange?.(applied.rows.length); }, [applied.rows.length, onVisibleCountChange]);
 
   const selected = useMemo(() => new Set(selectedIds || []), [selectedIds]);
   const visibleIds = useMemo(
-    () => applied.rows.map((row) => String(row.id)),
-    [applied.rows],
+    () => (renderGroups
+      ? applied.groups.filter((group) => !collapsedBlocks.has(JSON.stringify([blockScope, group.key]))).flatMap((group) => group.rows)
+      : applied.rows).map((row) => String(row.id)),
+    [applied.groups, applied.rows, blockScope, collapsedBlocks, renderGroups],
   );
+  useEffect(() => { onVisibleIdsChange?.(visibleIds); }, [onVisibleIdsChange, visibleIds]);
   const allSelected =
     visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   const someSelected = visibleIds.some((id) => selected.has(id));
@@ -411,7 +440,10 @@ export function ProjectsViewsSurface({
               )}
             </div>
           ) : (
-            applied.rows.map((project) => {
+            (renderGroups ? applied.groups : [{ key: "all", label: "", rows: applied.rows }]).map((group) => {
+              const key = JSON.stringify([blockScope, group.key]);
+              const open = !collapsedBlocks.has(key);
+              const rows = open ? group.rows.map((project) => {
               const id = String(project.id);
               const name = projectTitle(project);
               const projectTasks = tasksByProject.get(id) || [];
@@ -462,6 +494,13 @@ export function ProjectsViewsSurface({
                         {name}
                       </button>
                       <small>{projectMetaLine(project)}</small>
+                      {classificationFields.length > 0 && <span className="do-project-classification-chips">
+                        {classificationFields.map((field) => {
+                          const label = adapter.columns.find((column) => column.id === field)?.label;
+                          const value = classificationLabels.get(field)?.get(classificationKey(project, field));
+                          return value && <span key={field} title={`${label}: ${value}`} aria-label={`${label}: ${value}`}>{value}</span>;
+                        })}
+                      </span>}
                     </span>
                   </div>
                   <span className="do-projects-asana-pill">
@@ -529,6 +568,34 @@ export function ProjectsViewsSurface({
                   </div>
                 </article>
               );
+              }) : null;
+              return renderGroups ? (
+                <ViewGroupBlock key={key}
+                  label={listView.groupBy === "owner"
+                    ? projectOwnerDisplay(group.rows[0], members)
+                    : group.key === "__none__"
+                      ? listView.groupBy === "tags" ? tr("No tag", "Sin etiqueta") : tr("Not set", "Sin definir")
+                      : group.label}
+                  summary={tr(
+                    `${group.rows.length} ${group.rows.length === 1 ? "project" : "projects"}`,
+                    `${group.rows.length} ${group.rows.length === 1 ? "proyecto" : "proyectos"}`,
+                  )}
+                  open={open}
+                  onToggle={(expanded) => {
+                    setCollapsedBlocks((current) => {
+                      const next = new Set(current);
+                      if (expanded) next.delete(key);
+                      else next.add(key);
+                      return next;
+                    });
+                    if (!expanded && selectedIds?.length) {
+                      const collapsing = new Set(group.rows.map((project) => project.id));
+                      onSelectionChange?.(selectedIds.filter((id) => !collapsing.has(id)));
+                    }
+                  }}>
+                  {rows}
+                </ViewGroupBlock>
+              ) : <div key={key}>{rows}</div>;
             })
           )}
         </div>

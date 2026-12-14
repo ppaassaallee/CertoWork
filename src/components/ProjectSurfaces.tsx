@@ -9,6 +9,9 @@ import { NativeSelect } from "./ui/NativeSelect";
 import { workItemTypeLabel } from "../lib/workItemTypeLabels";
 import { localize } from "../lib/localize";
 import { useLocale } from "../lib/useLocale";
+import { ProjectClassificationDialog, ProjectClassificationEditor } from "./ProjectClassificationEditor";
+import { classificationFieldLabel, classificationValue } from "../lib/projectClassification";
+import { REMOVED_WORK_STATUSES, isRemovedWorkItem, type RemovedStatus } from "../lib/itemRemoval";
 import { matchesPortfolioLifecycle } from "../lib/projectVisibility";
 import { useMobileCore } from "../hooks/useMobileCore";
 import {
@@ -234,6 +237,7 @@ type SharedProjectActions = {
     patch: ProjectPatch,
   ) => Promise<void> | void;
   onArchiveProject: (project: any) => Promise<void> | void;
+  onArchiveProjects?: (projects: Array<Record<string, unknown> & { id: string }>) => Promise<void> | void;
   onOpenProject: (project: any) => void;
   onDeleteProject?: (project: any) => Promise<void> | void;
   onRestoreProject?: (project: any) => Promise<void> | void;
@@ -716,28 +720,7 @@ export const ProjectRecordModal = memo(function ProjectRecordModal({
                   placeholder="Product, client, operations…"
                   value={project.projectType || project.category}
                 />
-                <label className="do-project-field">
-                  <span>Work Category</span>
-                  <select
-                    onChange={(event) =>
-                      update({
-                        workCategory: event.target.value,
-                        portfolioCategory: event.target.value,
-                        projectType:
-                          event.target.value === "Product Development"
-                            ? "product"
-                            : project.projectType,
-                      })
-                    }
-                    value={workCategory(project)}
-                  >
-                    {WORK_CATEGORIES.map((category) => (
-                      <option key={category} value={category}>
-                        {category}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <ProjectClassificationEditor project={project} projects={[]} onApply={(_field, patch) => update(patch)} />
                 <label className="do-project-field">
                   <span>Product Phase</span>
                   <select
@@ -1437,6 +1420,7 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
     return fromUrl || initialTab;
   });
   const [moreOpen, setMoreOpen] = useState(false);
+  const [classifying, setClassifying] = useState(false);
   const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(() =>
     itemIdFromSearch(typeof window === "undefined" ? "" : window.location.search),
   );
@@ -1582,6 +1566,7 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
     setArchiveConfirm(false);
     setDeleteConfirm(false);
     setMoreOpen(false);
+    setClassifying(false);
   }, [project.id, initialTab]);
 
   useEffect(() => {
@@ -1774,6 +1759,9 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
         moreMenu={
           moreOpen ? (
             <div className="do-console-more-menu" data-testid="notion-more-menu" role="menu">
+              <button onClick={() => { setMoreOpen(false); setClassifying(true); }} role="menuitem" type="button">
+                {tr("Classify project", "Clasificar proyecto")}
+              </button>
               <button
                 onClick={() => {
                   setMoreOpen(false);
@@ -1986,6 +1974,14 @@ export const ProjectConsolePanel = memo(function ProjectConsolePanel({
           />
         }
       />
+
+      {classifying && <ProjectClassificationDialog
+        key={project.id}
+        onClose={() => setClassifying(false)}
+        project={project}
+        projects={workspaceProjects || [project]}
+        onApply={(_field, patch) => update(patch)}
+      />}
 
       {chromeView !== "overview" || !isOverviewEnabled() ? (
         <ProjectSummaryStrip
@@ -5409,6 +5405,7 @@ function ProjectCommandCenterInner({
   onUpdateProject,
   onArchiveProject,
   onDeleteProject: _onDeleteProject,
+  onArchiveProjects,
   onRestoreProject,
   onPermanentlyDeleteProject,
   onPermanentlyDeleteProjects,
@@ -5476,16 +5473,23 @@ function ProjectCommandCenterInner({
   const locale = useLocale();
   const tr = (en: string, es: string) => localize(locale, en, es);
   const [filter, setFilter] = useState("active");
-  const [savedViewRequestsDeleted, setSavedViewRequestsDeleted] = useState(false);
+  const [savedViewRemoved, setSavedViewRemoved] = useState<RemovedStatus[]>([]);
   const [visibleViewCount, setVisibleViewCount] = useState<number | null>(null);
+  const [expandedViewIds, setExpandedViewIds] = useState<string[] | null>(null);
+  const rememberExpandedViewIds = useCallback((ids: string[]) => {
+    setExpandedViewIds((current) => current?.length === ids.length && ids.every((id, index) => current[index] === id) ? current : ids);
+  }, []);
   const [statusFilters, setStatusFilters] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
-      return JSON.parse(window.localStorage.getItem("certo-project-status-filters") || "[]");
+      const stored: unknown = JSON.parse(window.localStorage.getItem("certo-project-status-filters") || "[]");
+      // Legacy toolbar choices must not silently reopen history on entry.
+      return Array.isArray(stored) ? stored.filter((value) => typeof value === "string" && value !== "archived" && value !== "deleted") : [];
     } catch {
       return [];
     }
   });
+  const toolbarRemoved = useMemo(() => REMOVED_WORK_STATUSES.filter((status) => statusFilters.includes(status) || filter === status), [filter, statusFilters]);
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState("active");
   const [bulkStage, setBulkStage] = useState<DeliveryStage>("build");
@@ -5538,7 +5542,8 @@ function ProjectCommandCenterInner({
   const [_archiveConfirmId, _setArchiveConfirmId] = useState<string | null>(null);
   const [_expandedId, _setExpandedId] = useState<string | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const tasksByProject = useMemo(() => groupByProjectId(tasks), [tasks]);
+  const livePortfolioTasks = useMemo(() => tasks.filter((task) => !isRemovedWorkItem(task)), [tasks]);
+  const tasksByProject = useMemo(() => groupByProjectId(livePortfolioTasks), [livePortfolioTasks]);
   const risksByProject = useMemo(() => groupByProjectId(risks), [risks]);
   const tasksFor = (projectId: string) =>
     tasksByProject.get(projectId) ?? EMPTY_PROJECT_TASKS;
@@ -5636,7 +5641,7 @@ function ProjectCommandCenterInner({
           tasksFor(project.id),
           risksFor(project.id),
         );
-        const matchesFilter = matchesPortfolioLifecycle(project, filter, statusFilters, view === "overview" && savedViewRequestsDeleted);
+        const matchesFilter = matchesPortfolioLifecycle(project, filter, statusFilters, view === "overview" ? savedViewRemoved : []);
         const matchesStage =
           stageFilter === "all" || deliveryStage(project) === stageFilter;
         const matchesPhase =
@@ -5663,7 +5668,7 @@ function ProjectCommandCenterInner({
             risksFor(project.id),
           ) === taxonomyValue;
         const haystack =
-          `${projectTitle(project)} ${project.clientEntity || project.client || ""} ${project.deliveryEntity || project.bpo || ""} ${workCategory(project)} ${productPhase(project)} ${tagLabels(project, tags).join(" ")} ${project.serviceLine || ""} ${project.projectKey || ""} ${projectWorkKey(project)}`.toLowerCase();
+          `${projectTitle(project)} ${project.clientEntity || project.client || ""} ${project.deliveryEntity || project.bpo || ""} ${workCategory(project)} ${productPhase(project)} ${tagLabels(project, tags).join(" ")} ${classificationValue(project, "product_service")} ${project.projectKey || ""} ${projectWorkKey(project)}`.toLowerCase();
         return (
           matchesFilter &&
           matchesStage &&
@@ -5682,7 +5687,7 @@ function ProjectCommandCenterInner({
       statusFilters,
       filter,
       view,
-      savedViewRequestsDeleted,
+      savedViewRemoved,
       stageFilter,
       phaseFilter,
       healthFilter,
@@ -5744,8 +5749,8 @@ function ProjectCommandCenterInner({
   );
   const visibleProjectCount = view === "overview" ? (visibleViewCount ?? sortedFiltered.length) : sortedFiltered.length;
   const visibleProjectIds = useMemo(
-    () => sortedFiltered.map((project) => project.id),
-    [sortedFiltered],
+    () => view === "overview" && expandedViewIds !== null ? expandedViewIds : sortedFiltered.map((project) => project.id),
+    [view, expandedViewIds, sortedFiltered],
   );
   const allVisibleProjectsSelected =
     visibleProjectIds.length > 0 &&
@@ -6637,6 +6642,13 @@ function ProjectCommandCenterInner({
               </div>
 
               <div className="do-command-bulk-groups">
+                <ProjectClassificationEditor
+                  disabled={bulkBusy}
+                  projects={realProjects}
+                  onApply={(field, patch) => runBulkProjectAction(classificationFieldLabel(field, tr), () =>
+                    selectedProjectIds.map((id) => onUpdateProject(id, patch)),
+                  )}
+                />
                 <label className="do-command-bulk-group">
                   <span>Status</span>
                   <select
@@ -6652,7 +6664,9 @@ function ProjectCommandCenterInner({
                   <button
                     disabled={bulkBusy}
                     onClick={() =>
-                      void runBulkProjectAction("Status", () =>
+                      bulkStatus === "archived" && onArchiveProjects
+                        ? void onArchiveProjects(selectedProjects)
+                        : void runBulkProjectAction("Status", () =>
                         selectedProjectIds.map((id) =>
                           onUpdateProject(id, { status: bulkStatus }),
                         ),
@@ -6912,7 +6926,7 @@ function ProjectCommandCenterInner({
                       className="do-command-bulk-danger"
                       disabled={bulkBusy}
                       onClick={() =>
-                        void runBulkProjectAction("Archive", () =>
+                        onArchiveProjects ? void onArchiveProjects(selectedProjects) : void runBulkProjectAction("Archive", () =>
                           selectedProjectIds.map((id) => {
                             const project = projects.find((item) => item.id === id);
                             return project ? onArchiveProject(project) : Promise.resolve();
@@ -7141,19 +7155,23 @@ function ProjectCommandCenterInner({
           {view === "overview" ? (
             <ProjectsViewsSurface
               actorId={actorId}
+              classificationProjects={realProjects}
               members={workspaceMembers}
               onArchiveProject={onArchiveProject}
               onOpenBrief={onOpenProject}
               onOpenProject={onOpenProject}
               onOpenSummary={onOpenProject}
-              onDeletedViewChange={setSavedViewRequestsDeleted}
+              onRemovedViewChange={setSavedViewRemoved}
+              includeRemovedStatuses={toolbarRemoved}
               onVisibleCountChange={setVisibleViewCount}
+              onVisibleIdsChange={rememberExpandedViewIds}
               onSelectionChange={setSelectedProjectIds}
               onUpdateProject={onUpdateProject}
               projects={sortedFiltered as Array<Record<string, unknown> & { id: string }>}
               risks={risks}
               selectedIds={selectedProjectIds}
-              tasks={tasks}
+              tags={tags}
+              tasks={livePortfolioTasks}
               workspaceId={workspaceId || String(projects[0]?.workspaceId || "")}
             />
           ) : view === "economics" && canViewFinance ? (

@@ -10,6 +10,7 @@ import {
 } from "../../lib/views/storage";
 import { copyOnWritePlan, dedupeViewsForDisplay } from "../../lib/views/displayViews";
 import { applyView, viewToQuery } from "../../lib/views/apply";
+import { requestedRemovedStatuses } from "../../lib/views/lifecycle";
 import type { ActionContext, SavedView, Surface } from "../../lib/views/types";
 import { ViewsBar } from "./ViewsBar";
 import { ViewCustomizer, type CustomizerSection } from "./ViewCustomizer";
@@ -143,6 +144,13 @@ export function ProjectItemsViewsSurface({
   }, [refresh]);
 
   const active = useMemo(() => normalizeTaskView(previewView || views.find((view) => view.id === activeId) || defaultView), [previewView, views, activeId, defaultView]);
+  const mode = listBody.mode || "list";
+  const isList = mode === "list";
+  // History rows belong to explicit list views, not live execution boards or calendars.
+  const viewForMode = useMemo(() => isList ? active : {
+    ...active,
+    filters: active.filters.filter((rule) => requestedRemovedStatuses([rule]).length === 0),
+  }, [active, isList]);
 
   useEffect(() => {
     onViewChange?.(active);
@@ -150,11 +158,11 @@ export function ProjectItemsViewsSurface({
 
   const appliedRows = useMemo(
     () =>
-      applyView(tasks, adapter, active, {
+      applyView(tasks, adapter, viewForMode, {
         userId: actorId,
         memberIds: meMemberIds,
       }).rows,
-    [tasks, adapter, active, actorId, meMemberIds],
+    [tasks, adapter, viewForMode, actorId, meMemberIds],
   );
   const doneScope = `project:${projectId}`;
   const asksForDone = viewAsksForDone(active);
@@ -219,9 +227,6 @@ export function ProjectItemsViewsSurface({
       }
     })();
   };
-
-  const mode = listBody.mode || "list";
-  const isList = mode === "list";
 
   return (
     <div
@@ -300,7 +305,7 @@ export function ProjectItemsViewsSurface({
           externalFilterBar={isList}
           forceMode={mode}
           hierarchyTasks={listBody.hierarchyTasks || tasks}
-          savedView={active}
+          savedView={viewForMode}
           onAddTask={(pid, title, status, patch) =>
             listBody.onAddTask(title, status, { ...patch, projectId: pid })
           }

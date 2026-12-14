@@ -1202,6 +1202,19 @@ service cloud.firestore {
     function isValidTask(data) {
       return hasValidTaskFields(data) && data.createdAt is timestamp;
     }
+    function canLinkProject(data) {
+      let projectId = data.get('projectId', null);
+      return projectId == null || projectId == '' ||
+        (isValidId(projectId) && projectId.matches('^[^/]+$') &&
+         isActiveProjectLink(data, getAfter(/databases/$(database)/documents/projects/$(projectId)).data));
+    }
+    function isActiveProjectLink(task, project) {
+      return project.workspaceId == task.workspaceId &&
+        project.get('deletedAt', null) == null &&
+        project.get('deleted', false) != true && project.get('archived', false) != true &&
+        !project.get('status', '').matches('(?i)^\\s*(deleted|archived)\\s*$') &&
+        canReadProject(project);
+    }
     // Older delegated Run writes serialized the immutable creation timestamp.
     function isLegacyRunOwnerUpdate(before, after) {
       return canUseCertoRun()
@@ -1216,13 +1229,14 @@ service cloud.firestore {
     match /tasks/{taskId} {
       allow get: if isSignedIn() && isValidId(taskId) && (resource == null || canReadTask(resource.data));
       allow list: if isSignedIn() && canReadTask(resource.data);
-      allow create: if isSignedIn() && isValidId(taskId) && canMutateRunRecord(incoming()) && isValidTask(incoming()) && incoming().userId == request.auth.uid && (!('workspaceId' in incoming()) || canCreateWorkspaceRecord(incoming().workspaceId));
+      allow create: if isSignedIn() && isValidId(taskId) && canMutateRunRecord(incoming()) && isValidTask(incoming()) && incoming().userId == request.auth.uid && (!('workspaceId' in incoming()) || canCreateWorkspaceRecord(incoming().workspaceId)) && canLinkProject(incoming());
       allow update: if isValidId(taskId) && canMutateRunRecord(resource.data) && canMutateRunRecord(incoming()) && (
         (
           isSignedIn() && canWriteTask(resource.data)
           && (isValidTask(incoming()) || isLegacyRunOwnerUpdate(resource.data, incoming()))
           && incoming().userId == resource.data.userId
           && incoming().workspaceId == resource.data.workspaceId
+          && (incoming().get('projectId', null) == resource.data.get('projectId', null) || canLinkProject(incoming()))
           && incoming().createdAt == resource.data.createdAt
           && (!('createdBy' in resource.data) || incoming().createdBy == resource.data.createdBy)
         ) || (

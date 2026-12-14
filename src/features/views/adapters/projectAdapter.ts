@@ -14,12 +14,17 @@ import {
 import { t } from "../../../lib/i18n";
 import { toDateKey } from "../../../shared/formatDate";
 import { projectLifecycleStatus } from "../../../lib/projectVisibility";
+import { primaryTagLabel, tagViewFilterValues, type TagLike } from "../../../lib/tagging";
+import { classificationColumns, classificationKey, type ClassifiedProject } from "../../../lib/projectClassification";
 
 export type ProjectRow = Record<string, unknown> & { id: string };
 
 export type ProjectAdapterDeps = {
   actorId: string;
   workspaceId: string;
+  tagCatalog?: TagLike[];
+  classificationProjects?: readonly ClassifiedProject[];
+  translate?: (en: string, es: string) => string;
   tasks?: Array<Record<string, unknown> & { id?: string; projectId?: string }>;
   risks?: Array<Record<string, unknown> & { projectId?: string }>;
   /** Prefer indexed maps — O(1) health/open counts instead of O(n) filters per cell. */
@@ -91,6 +96,9 @@ function nextMilestoneTitle(projectTasks: Array<Record<string, unknown>>): strin
 export function buildProjectAdapter(
   deps: ProjectAdapterDeps,
 ): EntityAdapter<ProjectRow> {
+  const classificationProjects = (deps.classificationProjects || []).filter(
+    (project) => !project.workspaceId || project.workspaceId === deps.workspaceId,
+  );
   const columns: ColumnDef<ProjectRow>[] = [
     {
       id: "title",
@@ -106,6 +114,7 @@ export function buildProjectAdapter(
         await deps.onUpdateProject(row.id, { title: String(value || "") });
       },
     },
+    ...classificationColumns<ProjectRow>(classificationProjects, classificationKey, deps.translate),
     {
       id: "status",
       label: t("views.col.status"),
@@ -125,6 +134,23 @@ export function buildProjectAdapter(
         { id: "archived", label: "Archived", tone: "neutral" },
         { id: "deleted", label: "Deleted", tone: "danger" },
       ],
+    },
+    {
+      id: "tags",
+      label: t("views.col.tags"),
+      type: "tags",
+      groupable: true,
+      filterable: true,
+      read: (row) => tagViewFilterValues(row, deps.tagCatalog || []),
+      groupKey: (row) => primaryTagLabel(row, deps.tagCatalog || []),
+    },
+    {
+      id: "delivery",
+      label: deps.translate?.("Delivery entity", "Entidad de entrega") || "Delivery entity",
+      type: "text",
+      groupable: true,
+      filterable: true,
+      read: (row) => readString(row, ["deliveryEntity", "bpo"]),
     },
     {
       id: "client",
@@ -454,7 +480,7 @@ export function buildProjectAdapter(
         quickActions: ["open", "mark_at_risk", "archive"],
         filters: [],
         sort: [{ columnId: "updated", dir: "desc" }],
-        groupBy: null,
+        groupBy: surface === "projects-list" ? "project_type" : null,
         density: "comfortable",
         isDefault: true,
         createdAt: now,

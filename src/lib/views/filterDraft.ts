@@ -3,8 +3,9 @@ import { canonicalWorkStatus } from "../workStatuses";
 
 /** Saved legacy filters must match the same status catalog as task rows. */
 export function normalizeTaskView(view: SavedView): SavedView {
-  return { ...view, filters: view.filters.map((rule) => rule.columnId === "status" && typeof rule.value === "string"
-    ? { ...rule, value: canonicalWorkStatus({ status: rule.value }) }
+  const normalize = (status: unknown) => typeof status === "string" ? canonicalWorkStatus({ status: status.trim() }) : status;
+  return { ...view, filters: view.filters.map((rule) => rule.columnId === "status"
+    ? { ...rule, value: Array.isArray(rule.value) ? rule.value.map(normalize) : normalize(rule.value) }
     : rule) };
 }
 

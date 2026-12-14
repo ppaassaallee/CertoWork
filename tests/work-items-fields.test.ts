@@ -134,7 +134,7 @@ test("items and project backlog can paste a line-per-PBI list with tabbed subtas
 
 test("items and project backlog sort families by the parent, not each child", () => {
   assert.match(workItems, /sortHierarchyForest/);
-  assert.match(workItems, /hierarchyRoot\(item, tasks\)/);
+  assert.match(workItems, /hierarchyRoot\(item, parentPool\)/);
   assert.match(workItems, /FAMILY_GROUP_BY/);
   assert.match(workItems, /compareVisibleSiblings/);
 });
@@ -186,9 +186,9 @@ test("hierarchy remembers expanded epics and can expand or collapse a level", ()
 });
 
 test("expanded parents hide completed children unless status filter includes them", () => {
-  assert.match(workItems, /matchesStatusFilter/);
+  assert.match(workItems, /matchesStatusFilter\(item, statusFilter, showCompleted, requestedHistory\)/);
   assert.match(workItems, /visibleChildrenOf/);
-  assert.match(workItems, /visibleItemIds\.has\(String\(child\.id\)\) && matchesStatusFilter\(child, statusFilter, showCompleted\)/);
+  assert.match(workItems, /hierarchyChildren\(items, parentIdValue\)/);
 });
 
 test("completing an item animates before the default view removes it", () => {
@@ -297,19 +297,18 @@ test("list hierarchy nests children under epics and opens an expanded item popup
   assert.match(workItems, /data-testid="item-tree-toggle"/);
   assert.match(workItems, /hierarchyChildren/);
   assert.match(workItems, /renderForest/);
-  assert.match(workItems, /const childPool = parentPool/);
   assert.match(workItems, /visibleChildrenOf/);
-  assert.match(workItems, /hierarchyChildren\(childPool, parentIdValue\)/);
+  assert.match(workItems, /hierarchyChildren\(items, parentIdValue\)/);
   assert.match(workItems, /data-testid="item-expanded-modal"/);
   assert.match(workItems, /createPortal/);
   assert.match(css, /\.do-item-modal-backdrop/);
   assert.match(css, /\.do-item-modal \{/);
 });
 
-test("My Work hierarchy expands children from the full pool like Asana project lists", () => {
+test("My Work keeps hierarchy context but only expands rows in each visible forest", () => {
   assert.match(workItems, /hierarchyTasks/);
   assert.match(workItems, /const parentPool = hierarchyTasks\?\.length \? hierarchyTasks : tasks/);
-  assert.match(workItems, /const childPool = parentPool/);
+  assert.match(workItems, /applyTreeLevel\(section.items, next, treeLevel, action\)/);
   assert.match(workItems, /hierarchyRoots\(items\)/);
   const taskAdapter = readFileSync(
     resolve("src/features/views/adapters/taskAdapter.ts"),
@@ -332,8 +331,8 @@ test("items and backlog can select all visible rows and bulk-edit assignee, date
   assert.match(workItems, /bulkAssigneeId === "none" \? "Unassign"/);
   assert.match(workItems, /assigneeIds: \[\],/);
   assert.match(workItems, />Clear date</);
-  assert.match(workItems, /<option value="none">Remove from project<\/option>/);
-  assert.match(workItems, />Apply project</);
+  assert.match(workItems, /<option value="none">\{tr\("Remove from project", "Quitar del proyecto"\)\}<\/option>/);
+  assert.match(workItems, /tr\("Assign to project", "Asignar a proyecto"\)/);
   assert.match(css, /\.do-items-select-all/);
   assert.match(css, /\.do-items-select-all-label/);
 });

@@ -1,4 +1,5 @@
 import type { ColumnType, RecordValue } from "../tables/types";
+import type { RemovedStatus } from "../itemRemoval";
 
 export const SAVED_VIEWS = "saved_views";
 
@@ -18,6 +19,8 @@ export type ColumnDef<Row> = {
   groupable?: boolean;
   filterable?: boolean;
   read: (row: Row) => RecordValue;
+  /** One canonical bucket per row; filtering can still read every value. */
+  groupKey?: (row: Row) => string;
   write?: (row: Row, value: RecordValue) => Promise<void>;
   options?: () => Array<{ id: string; label: string; tone: string }>;
   render?: "default" | "title" | "hierarchy";
@@ -103,6 +106,8 @@ export type ApplyContext = {
    */
   memberIds?: string[];
   now?: Date;
+  /** Explicit lifecycle choices made by the portfolio's outer status filter. */
+  includeRemovedStatuses?: readonly RemovedStatus[];
 };
 
 export type ApplyGroup<Row> = {

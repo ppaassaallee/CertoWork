@@ -133,7 +133,14 @@ test("project lifecycle refuses open work and reports explicit shared membership
   assert.equal((await run("archive_project", { project_id: "project", dry_run: true })).can_apply, false);
   await run("update_item", { item_id: "a", status: "done" });
   assert.equal((await run("archive_project", { project_id: "project" })).applied, true);
+  assert.deepEqual((await run("list_projects")).projects, []);
+  const [archived] = (await run("list_projects", { include_archived: true })).projects;
+  assert.deepEqual([archived.status, archived.member_count, archived.open_item_count, archived.closed_item_count], ["archived", 2, 0, 2]);
   assert.equal((await run("delete_project", { project_id: "project" })).applied, true);
+  assert.deepEqual((await run("list_projects", { include_archived: true })).projects, []);
+  const [deleted] = (await run("list_projects", { include_deleted: true })).projects;
+  assert.deepEqual([deleted.status, deleted.is_shared, deleted.closed_item_count], ["deleted", true, 2]);
+  await assert.rejects(run("archive_project", { project_id: "project" }), { code: "deleted" });
   assert.deepEqual(repo.state.items.map(row => row.status), ["done", "done"]);
 });
 

@@ -1,37 +1,25 @@
-import type { FilterRule } from "./views/types";
+import { removedLifecycleStatus, type RemovedStatus } from "./itemRemoval";
 
 type LifecycleRow = { status?: unknown; deletedAt?: unknown; [key: string]: unknown };
 export function projectLifecycleStatus(row: LifecycleRow): string {
   // A tombstone remains authoritative until Restore explicitly clears it.
-  return row.deletedAt
-    ? "deleted"
-    : String(row.status || "planning")
+  return removedLifecycleStatus(row) ?? String(row.status || "planning")
         .trim()
         .toLowerCase();
-}
-export function viewRequestsDeletedProjects(filters: FilterRule[]): boolean {
-  return filters.some(
-    (rule) =>
-      rule.columnId === "status" &&
-      ((rule.op === "eq" && String(rule.value).trim().toLowerCase() === "deleted") ||
-        (rule.op === "in" &&
-          Array.isArray(rule.value) &&
-          rule.value.some((value) => String(value).trim().toLowerCase() === "deleted"))),
-  );
 }
 export function matchesPortfolioLifecycle(
   row: LifecycleRow,
   filter: string,
   statusFilters: string[],
-  savedViewRequestsDeleted = false,
+  requestedRemoved: readonly RemovedStatus[] = [],
 ): boolean {
   const status = projectLifecycleStatus(row);
   if (statusFilters.length)
     return statusFilters.some((value) =>
       value === "active" ? ["active", "in_progress"].includes(status) : status === value,
     );
-  if (status === "deleted")
-    return filter === "deleted" || (savedViewRequestsDeleted && ["all", "active"].includes(filter));
+  if (status === "deleted" || status === "archived")
+    return filter === status || (requestedRemoved.includes(status) && ["all", "active"].includes(filter));
   if (filter === "all") return true;
   if (filter === "active")
     return !["completed", "archived", "done", "closed", "cancelled", "canceled"].includes(status);

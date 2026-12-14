@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calendarBudget, focusCandidates, followUpPatch, makeFocusPlan, parseProgress } from "../src/features/start-working/model";
+import { calendarBudget, focusCandidates, focusHierarchy, focusWindows, followUpPatch, makeFocusPlan, parseProgress, readAgenda, scheduleFocus } from "../src/features/start-working/model";
 import { rewriteInstructions } from "../worker/index.js";
 
 test("focus excludes waiting, finished, containers and two-minute work, then fits calendar time", () => {
@@ -31,4 +31,30 @@ test("focus ignores arbitrary model fields and keeps private follow-ups private"
     visibility: "private", isPrivate: true,
   });
   assert.match(rewriteInstructions("focus_progress", { language: "es" }), /Use Spanish.*Never invent/);
+});
+
+test("agenda uses real hierarchy, rejects invented items and schedules around meetings with buffers", () => {
+  const work = { id: "pbi", title: "Original task", workItemType: "pbi", projectId: "project", parentId: "feature" };
+  const second = { id: "other", title: "Review status" };
+  const hierarchy = focusHierarchy([
+    { id: "feature", title: "Onboarding", workItemType: "feature", parentId: "epic", projectId: "project" },
+    { id: "epic", title: "Portal", workItemType: "epic", projectId: "project" },
+  ], [{ id: "project", name: "Vanguard" }]);
+  assert.equal(hierarchy(work).project, "Vanguard");
+  assert.deepEqual(hierarchy(work).path.map(row => row.kind), ["epic", "feature", "pbi"]);
+  assert.equal(hierarchy(second).hasProject, false);
+  const now = new Date(2026, 11, 12, 10, 1).getTime();
+  const events = [{ start: new Date(2026, 11, 12, 10, 0).toISOString(), end: new Date(2026, 11, 12, 10, 30).toISOString() },
+    { start: new Date(2026, 11, 12, 11, 0).toISOString(), end: new Date(2026, 11, 12, 12, 0).toISOString() }];
+  const windows = focusWindows(events, true, now, 45);
+  const suggestion = readAgenda({ steps: [
+    { id: "invented", next: "Ignore", reason: "Invalid" }, { id: "pbi", next: "Decide who owns this", reason: "Unblocks a launch", minutes: 25 },
+    { id: "other", next: "Review status", reason: "Orders priorities", minutes: 20 },
+  ] });
+  const steps = scheduleFocus(suggestion, focusCandidates([work, second], "2026-12-12", ""), windows, 45);
+  assert.deepEqual(steps.map(row => row.id), ["pbi", "other"]);
+  assert.equal(steps[0].start, Date.parse(events[0].end));
+  assert.equal(steps[1].start, Date.parse(events[1].end));
+  assert.equal(steps.reduce((total, step) => total + Number(step.minutes), 0), 45);
+  assert.match(rewriteInstructions("focus_plan", { language: "en" }), /Do not recommend personally coding/);
 });

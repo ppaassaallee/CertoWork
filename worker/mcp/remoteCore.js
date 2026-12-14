@@ -468,6 +468,22 @@ async function requireItem(repo, workspaceId, itemId) {
   return item;
 }
 
+function catalogProjectStatus(row) {
+  const status = text(row.status).toLowerCase();
+  if (row.deletedAt || row.deleted || status === "deleted") return "deleted";
+  if (row.archived || status === "archived") return "archived";
+  return status || "planning";
+}
+
+function assertActiveProjectLink(projects, id) {
+  if (!id) return;
+  const project = projects.find((entry) => entry.id === id);
+  if (!project) throw new McpError("unknown_project", "Project not found in this workspace.", 404);
+  if (project.status === "deleted" || project.status === "archived") {
+    throw new McpError("project_removed", "Choose a project that is not archived or deleted.", 409);
+  }
+}
+
 async function loadCatalog(repo, workspaceId, userId) {
   const [loaded, workspace, projects] = await Promise.all([
     repo.loadCatalog(workspaceId, userId),
@@ -480,7 +496,7 @@ async function loadCatalog(repo, workspaceId, userId) {
   catalog.allCategoryIds = new Set((loaded?.categories || []).map(row => row.id));
   catalog.projects = (projects || [])
     .filter((row) => text(row.workspaceId || workspaceId) === workspaceId)
-    .map((row) => ({ id: row.id, name: text(row.name || row.title) || row.id, status: text(row.status) }));
+    .map((row) => ({ id: row.id, name: text(row.name || row.title) || row.id, status: catalogProjectStatus(row) }));
   return catalog;
 }
 
@@ -1003,7 +1019,7 @@ function applyFieldPatch(item, token, catalog, args) {
       item.projectId = null;
     } else {
       const project = requireNamed(catalog.projects, raw, "unknown_project", "Project");
-      if (["archived", "deleted"].includes(project.status) && item.projectId !== project.id) throw new McpError("project_inactive", "Restore the project before moving work into it.", 409);
+      if (project.id !== item.projectId) assertActiveProjectLink(catalog.projects, project.id);
       item.projectId = project.id;
     }
   }
@@ -1114,6 +1130,7 @@ async function createItem(repo, token, args, now, action = "create_item") {
   };
   applyParent(item, parent);
   applyFieldPatch(item, token, catalog, { ...args, title });
+  assertActiveProjectLink(catalog.projects, item.projectId);
   item.workItemType = type;
   item.itemType = type;
   item.type = type;
@@ -1157,6 +1174,7 @@ async function setParent(repo, token, args, now) {
   const next = { ...current };
   applyParent(next, parent);
   const catalog = await loadCatalog(repo, workspaceId, token.userId);
+  if (next.projectId !== current.projectId) assertActiveProjectLink(catalog.projects, next.projectId);
   const saved = await persist(repo, token, current, next, "", "set_parent", now);
   return { item: publicItem(saved, catalog, items.map((item) => (item.id === saved.id ? saved : item))) };
 }
@@ -1235,10 +1253,11 @@ async function moveItem(repo, token, args, now) {
       requireNamed(targetCatalog.deliveries, row.deliveryEntity || row.bpo, "unknown_delivery", "Delivery");
     }
     if (text(row.projectId)) {
-      requireNamed(targetCatalog.projects, row.projectId, "unknown_project", "Project");
+      assertActiveProjectLink(targetCatalog.projects, row.projectId);
     }
     storedLabels(row, targetCatalog, "tags");
   }
+  if (targetParent) assertActiveProjectLink(targetCatalog.projects, targetParent.projectId);
   const targetName = targetCatalog.workspaceName || targetId;
   const saved = [];
   for (const row of moving) {
@@ -1620,11 +1639,17 @@ async function listProjects(repo, token, args) {
   return {
     workspace_id: workspaceId,
     workspace_name: workspace?.name || workspaceId,
-    projects: projects.filter(project => text(project.workspaceId) === workspaceId).map(project => ({
-      id: project.id, name: text(project.name || project.title) || project.id, status: project.status || "",
-      ...(counts.get(project.id) || { open_item_count: 0, closed_item_count: 0 }),
-      ...projectSharing(project, catalog),
-    })),
+    projects: projects.flatMap((project) => {
+      if (text(project.workspaceId) !== workspaceId) return [];
+      const status = catalogProjectStatus(project);
+      if (status === "archived" && args.include_archived !== true) return [];
+      if (status === "deleted" && args.include_deleted !== true) return [];
+      return [{
+        id: project.id, name: text(project.name || project.title) || project.id, status,
+        ...(counts.get(project.id) || { open_item_count: 0, closed_item_count: 0 }),
+        ...projectSharing(project, catalog),
+      }];
+    }),
   };
 }
 
@@ -1652,7 +1677,8 @@ async function projectLifecycle(repo, token, args, now, status) {
   if (!projectId || projectId.includes("/") || projectId === "." || projectId === "..") throw new McpError("invalid_project", "A valid project_id is required.", 400);
   const project = await repo.getProject(projectId);
   if (!project || project.workspaceId !== workspaceId) throw new McpError("not_found", "Project not found in this workspace.", 404);
-  if (project.status === "deleted" && status === "archived") throw new McpError("deleted", "Restore the project before archiving.", 409);
+  const currentStatus = catalogProjectStatus(project);
+  if (currentStatus === "deleted" && status === "archived") throw new McpError("deleted", "Restore the project before archiving.", 409);
   const rows = typeof repo.listProjectItems === "function"
     ? await repo.listProjectItems(workspaceId, projectId) : await completeWorkSnapshot(repo, workspaceId);
   if (rows.length >= ITEM_FETCH_CAP) throw new McpError("incomplete_snapshot", "Cannot verify every item in this project.", 409);
@@ -1660,12 +1686,12 @@ async function projectLifecycle(repo, token, args, now, status) {
   const result = { workspace_id: workspaceId, project_id: projectId, status, applied: false, open_item_count: open.length };
   if (args.dry_run === true) return { ...result, dry_run: true, can_apply: open.length === 0, blocking_items: open.slice(0, 50).map(deletionPreview) };
   if (open.length) throw Object.assign(new McpError("open_project_items", "Close or move open project items first.", 409), { current: { ...result, blocking_items: open.slice(0, 50).map(deletionPreview) } });
-  if (project.status === status) return { ...result, applied: true, already_applied: true };
+  if (currentStatus === status) return { ...result, applied: true, already_applied: true };
   if (typeof repo.updateProjectLifecycle !== "function") throw new McpError("unavailable", "Project lifecycle storage is unavailable.", 503);
   const at = new Date(now).toISOString();
   await repo.updateProjectLifecycle(projectId, workspaceId, { status, updatedAt: at, previousStatus: project.status || "active",
     ...(status === "deleted" ? { deletedAt: at, purgeAfter: new Date(now + SOFT_DELETE_MS).toISOString() } : { archivedAt: at }) }, (latest, current) => {
-    if (current.status !== project.status || latest.some(row => row.workspaceId === workspaceId && row.projectId === projectId && !text(row.runWorld) && !isDeleted(row) && !isCompleted(row))) {
+    if (catalogProjectStatus(current) !== currentStatus || latest.some(row => row.workspaceId === workspaceId && row.projectId === projectId && !text(row.runWorld) && !isDeleted(row) && !isCompleted(row))) {
       throw new McpError("project_conflict", "Project or open items changed. Preview the operation again.", 409);
     }
   });
@@ -1742,7 +1768,7 @@ async function getProject(repo, token, args) {
       workspace_id: workspaceId,
       workspace_name: catalog.workspaceName,
       name: project.name || project.title || project.id,
-      status: project.status || "",
+      status: catalogProjectStatus(project),
       description: project.description || "",
     },
   };
@@ -1811,6 +1837,7 @@ async function duplicateItem(repo, token, args, now) {
     createdAt: new Date(now).toISOString(),
   };
   applyParent(copy, parent);
+  assertActiveProjectLink(targetCatalog.projects, copy.projectId);
   const saved = await persist(repo, token, {}, copy, `Duplicated from ${current.id}`, "duplicate_item", now);
   const items = await workspaceItems(repo, targetId);
   return {
@@ -2253,7 +2280,7 @@ const commonItemProps = {
   due_date: { type: "string" },
   priority: {},
   status: { type: "string" },
-  project_id: { type: ["string", "null"], description: "Project ID, or null / empty string to clear it." },
+  project_id: { type: ["string", "null"], description: "Set a live project ID, or use null or an empty string to unlink." },
   external_id: { type: "string", description: "Source id. A live item with the same external_id in this workspace is returned instead of creating another." },
   assignee: { type: "string" },
 };
@@ -2444,8 +2471,12 @@ export const MCP_TOOLS = [
   },
   {
     name: "list_projects",
-    description: "Projects in one workspace.",
-    inputSchema: schema(workspaceProp, ["workspace_id"]),
+    description: "Projects and their lifecycle status in one workspace. Archived and deleted projects are hidden unless requested.",
+    inputSchema: schema({
+      ...workspaceProp,
+      include_archived: { type: "boolean" },
+      include_deleted: { type: "boolean" },
+    }, ["workspace_id"]),
   },
   {
     name: "get_project",

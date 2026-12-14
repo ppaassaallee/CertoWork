@@ -287,8 +287,9 @@ export function filterMyWorkTasks(
   section: MyWorkSection,
   actor: MyWorkActor,
   members: WorkspaceMember[] = [],
+  includeRemoved = false,
 ) {
-  const mine = tasks.filter((item) => !isRemovedWorkItem(item) && isMyWorkItem(item, actor, members));
+  const mine = tasks.filter((item) => (includeRemoved || !isRemovedWorkItem(item)) && isMyWorkItem(item, actor, members));
   if (section === "waiting") {
     return mine.filter((item) => isWaitingWorkItem(item));
   }

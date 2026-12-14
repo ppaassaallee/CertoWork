@@ -16,6 +16,7 @@ import {
 } from "../../lib/projectDelivery";
 import { hierarchyKind } from "../../lib/itemHierarchy";
 import { isRemovedWorkItem } from "../../lib/itemRemoval";
+import { makeItemProjectResolver } from "../../lib/projectClassification";
 import { taskWorkLane } from "../../lib/projectPortfolio";
 import {
   isAssignedToActor,
@@ -295,7 +296,8 @@ export function buildProjectOverview(input: {
   members?: WorkspaceMember[];
   now?: Date;
 }): ProjectOverviewModel {
-  const { project, tasks, milestones = [], members = [] } = input;
+  const { project, milestones = [], members = [] } = input;
+  const tasks = input.tasks.filter((task) => !isRemovedWorkItem(task));
   const now = input.now || new Date();
   const todayIso = now.toISOString().slice(0, 10);
 
@@ -587,6 +589,7 @@ export function buildMyWorkOverview(input: {
   projects: any[];
   actor: MyWorkActor;
   members?: WorkspaceMember[];
+  workspaceId?: string;
   now?: Date;
 }): MyWorkOverviewModel {
   const { tasks, projects, actor, members = [] } = input;
@@ -598,7 +601,11 @@ export function buildMyWorkOverview(input: {
   const rangeStartIso = todayIso;
   const rangeEndIso = horizonEndIso;
 
-  const mine = tasks.filter((task) => !isRemovedWorkItem(task) && isAssignedToActor(task, actor, members));
+  const removedProjects = new Set(projects.filter(isRemovedWorkItem).map((project) => String(project.id)));
+  const resolveProject = makeItemProjectResolver(tasks, input.workspaceId || "");
+  const mine = tasks.filter((task) =>
+    !isRemovedWorkItem(task) && !removedProjects.has(resolveProject(task)) && isAssignedToActor(task, actor, members),
+  );
 
   let assigned = mine.length;
   let dueToday = 0;
@@ -672,7 +679,7 @@ export function buildMyWorkOverview(input: {
       if (!(span.start <= horizonEndIso && span.end >= todayIso)) continue;
     }
     const pid = String(task.projectId || "");
-    if (!pid) continue;
+    if (!projectById.has(pid)) continue;
     if (!byProject.has(pid)) byProject.set(pid, []);
     byProject.get(pid)!.push(task);
   }

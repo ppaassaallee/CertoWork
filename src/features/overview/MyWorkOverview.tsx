@@ -57,8 +57,8 @@ export const MyWorkOverview = memo(function MyWorkOverview({
   }, [workspace?.id, userId]);
 
   const model = useMemo(
-    () => buildMyWorkOverview({ tasks, projects, actor, members }),
-    [tasks, projects, actor, members],
+    () => buildMyWorkOverview({ tasks, projects, actor, members, workspaceId: workspace?.id }),
+    [tasks, projects, actor, members, workspace?.id],
   );
 
   const todayIso = new Date().toISOString().slice(0, 10);
