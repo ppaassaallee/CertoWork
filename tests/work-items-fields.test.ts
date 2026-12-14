@@ -186,9 +186,9 @@ test("hierarchy remembers expanded epics and can expand or collapse a level", ()
 });
 
 test("expanded parents hide completed children unless status filter includes them", () => {
-  assert.match(workItems, /matchesStatusFilter/);
+  assert.match(workItems, /matchesStatusFilter\(item, statusFilter, showCompleted, requestedHistory\)/);
   assert.match(workItems, /visibleChildrenOf/);
-  assert.match(workItems, /visibleItemIds\.has\(String\(child\.id\)\) && matchesStatusFilter\(child, statusFilter, showCompleted, requestedHistory\)/);
+  assert.match(workItems, /hierarchyChildren\(items, parentIdValue\)/);
 });
 
 test("completing an item animates before the default view removes it", () => {
@@ -297,19 +297,18 @@ test("list hierarchy nests children under epics and opens an expanded item popup
   assert.match(workItems, /data-testid="item-tree-toggle"/);
   assert.match(workItems, /hierarchyChildren/);
   assert.match(workItems, /renderForest/);
-  assert.match(workItems, /const childPool = parentPool/);
   assert.match(workItems, /visibleChildrenOf/);
-  assert.match(workItems, /hierarchyChildren\(childPool, parentIdValue\)/);
+  assert.match(workItems, /hierarchyChildren\(items, parentIdValue\)/);
   assert.match(workItems, /data-testid="item-expanded-modal"/);
   assert.match(workItems, /createPortal/);
   assert.match(css, /\.do-item-modal-backdrop/);
   assert.match(css, /\.do-item-modal \{/);
 });
 
-test("My Work hierarchy expands children from the full pool like Asana project lists", () => {
+test("My Work keeps hierarchy context but only expands rows in each visible forest", () => {
   assert.match(workItems, /hierarchyTasks/);
   assert.match(workItems, /const parentPool = hierarchyTasks\?\.length \? hierarchyTasks : tasks/);
-  assert.match(workItems, /const childPool = parentPool/);
+  assert.match(workItems, /applyTreeLevel\(section.items, next, treeLevel, action\)/);
   assert.match(workItems, /hierarchyRoots\(items\)/);
   const taskAdapter = readFileSync(
     resolve("src/features/views/adapters/taskAdapter.ts"),

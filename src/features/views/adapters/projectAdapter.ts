@@ -480,7 +480,7 @@ export function buildProjectAdapter(
         quickActions: ["open", "mark_at_risk", "archive"],
         filters: [],
         sort: [{ columnId: "updated", dir: "desc" }],
-        groupBy: null,
+        groupBy: surface === "projects-list" ? "project_type" : null,
         density: "comfortable",
         isDefault: true,
         createdAt: now,
